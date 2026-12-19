@@ -13,7 +13,9 @@ val signingEnvironment = mapOf(
 android {
     namespace = "com.atuy.yws1editor"
     compileSdk {
-        version = release(37)
+        version = release(37) {
+            minorApiLevel = 1
+        }
     }
 
     defaultConfig {
