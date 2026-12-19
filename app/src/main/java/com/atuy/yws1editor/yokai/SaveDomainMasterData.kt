@@ -15,28 +15,51 @@ data class SaveDomainMasterData(
     }
 }
 
+internal data class ParsedItemNames(
+    val itemNames: Map<Long, String>,
+    val equipmentNames: Map<Long, String>,
+    val keyItemNames: Map<Long, String>,
+)
+
 object SaveDomainMasterLoader {
-    private val itemRegex = Regex("""<item\s+id="(\d+)"\s+name="([^"]+)"""")
 
     fun load(context: Context): SaveDomainMasterData {
+        val parsedItems = context.resources.openRawResource(R.raw.item_names_ja_jp)
+            .bufferedReader(Charsets.UTF_8)
+            .use { reader -> parseItemNamesTsv(reader.lineSequence()) }
         return SaveDomainMasterData(
-            itemNames = loadNames(context, R.raw.consume_ja_jp) +
-                loadNames(context, R.raw.creature_ja_jp),
-            equipmentNames = loadNames(context, R.raw.equipment_ja_jp),
-            keyItemNames = loadNames(context, R.raw.important_ja_jp),
+            itemNames = parsedItems.itemNames,
+            equipmentNames = parsedItems.equipmentNames,
+            keyItemNames = parsedItems.keyItemNames,
             sasuraiEncounterOptions = loadSasuraiEncounters(context),
             gashaPrizeEntries = loadGashaPrizeTable(context),
         )
     }
 
-    private fun loadNames(context: Context, resourceId: Int): Map<Long, String> {
-        val text = context.resources.openRawResource(resourceId)
-            .bufferedReader(Charsets.UTF_8)
-            .use { it.readText() }
-        return itemRegex.findAll(text).mapNotNull { match ->
-            val id = match.groupValues[1].toLongOrNull() ?: return@mapNotNull null
-            id to match.groupValues[2]
-        }.toMap()
+    internal fun parseItemNamesTsv(lines: Sequence<String>): ParsedItemNames {
+        val itemNames = LinkedHashMap<Long, String>()
+        val equipmentNames = LinkedHashMap<Long, String>()
+        val keyItemNames = LinkedHashMap<Long, String>()
+
+        lines.drop(1).forEach { line ->
+            if (line.isBlank()) return@forEach
+            val columns = line.split('\t')
+            if (columns.size < 3) return@forEach
+            val category = columns[0]
+            val id = parseHexUInt32(columns[1]) ?: return@forEach
+            val name = columns[2]
+            when (category) {
+                "consume", "creature" -> itemNames[id] = name
+                "equipment" -> equipmentNames[id] = name
+                "important" -> keyItemNames[id] = name
+            }
+        }
+
+        return ParsedItemNames(
+            itemNames = itemNames,
+            equipmentNames = equipmentNames,
+            keyItemNames = keyItemNames,
+        )
     }
 
     private fun loadSasuraiEncounters(context: Context): List<SasuraiEncounterOption> {

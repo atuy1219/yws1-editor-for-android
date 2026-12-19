@@ -32,11 +32,6 @@ data class YokaiMasterData(
 
 object YokaiMasterLoader {
 
-    private val xmlItemRegex = Regex("""<item\s+id="(\d+)"\s+name="([^"]+)"""")
-    private val jsEntryRegex = Regex(
-        pattern = """\{"num":\s*(\d+),.*?"bs":\s*\[(\d+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+)\],\s*"growPat":\s*\[(\d+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+)\].*?"class":\s*(\d+)""",
-        options = setOf(RegexOption.DOT_MATCHES_ALL),
-    )
     private val fixedAttitudes = listOf(
         YokaiAttitude(1, "短気"),
         YokaiAttitude(2, "れいせい"),
@@ -54,71 +49,70 @@ object YokaiMasterLoader {
 
     fun load(context: Context): YokaiMasterData {
         return runCatching {
-            val xmlText = context.resources.openRawResource(R.raw.youkai_ja_jp)
+            context.resources.openRawResource(R.raw.yokai_master_ja_jp)
                 .bufferedReader(Charsets.UTF_8)
-                .use { it.readText() }
-            val jsText = context.resources.openRawResource(R.raw.calc)
-                .bufferedReader(Charsets.UTF_8)
-                .use { it.readText() }
-
-            val ordered = mutableListOf<Pair<Long, String>>()
-            xmlItemRegex.findAll(xmlText).forEach { match ->
-                val id = match.groupValues[1].toLongOrNull() ?: return@forEach
-                val name = match.groupValues[2]
-                ordered.add(id to name)
-            }
-
-            val nameById = ordered.toMap()
-            val numberById = ordered.mapIndexed { index, pair ->
-                pair.first to (index + 1)
-            }.toMap()
-
-            val detailByNumber = mutableMapOf<Int, YokaiMasterDetail>()
-            jsEntryRegex.findAll(jsText).forEach { match ->
-                val num = match.groupValues[1].toIntOrNull() ?: return@forEach
-                val hp = match.groupValues[2].toIntOrNull() ?: return@forEach
-                val power = match.groupValues[3].toIntOrNull() ?: return@forEach
-                val spirit = match.groupValues[4].toIntOrNull() ?: return@forEach
-                val defense = match.groupValues[5].toIntOrNull() ?: return@forEach
-                val speed = match.groupValues[6].toIntOrNull() ?: return@forEach
-                val growHp = match.groupValues[7].toIntOrNull() ?: return@forEach
-                val growPower = match.groupValues[8].toIntOrNull() ?: return@forEach
-                val growSpirit = match.groupValues[9].toIntOrNull() ?: return@forEach
-                val growDefense = match.groupValues[10].toIntOrNull() ?: return@forEach
-                val growSpeed = match.groupValues[11].toIntOrNull() ?: return@forEach
-                val yokaiClass = match.groupValues[12].toIntOrNull() ?: return@forEach
-
-                detailByNumber[num] = YokaiMasterDetail(
-                    baseStats = Stat5(
-                        hp = hp,
-                        power = power,
-                        spirit = spirit,
-                        defense = defense,
-                        speed = speed,
-                    ),
-                    growPattern = Stat5(
-                        hp = growHp,
-                        power = growPower,
-                        spirit = growSpirit,
-                        defense = growDefense,
-                        speed = growSpeed,
-                    ),
-                    yokaiClass = yokaiClass,
-                )
-            }
-
-            val detailById = numberById.mapNotNull { (id, num) ->
-                detailByNumber[num]?.let { id to it }
-            }.toMap()
-
-            YokaiMasterData(
-                nameById = nameById,
-                numberById = numberById,
-                detailById = detailById,
-                attitudes = fixedAttitudes,
-            )
+                .use { reader -> parseTsv(reader.lineSequence()) }
         }.getOrElse {
             YokaiMasterData.EMPTY
         }
+    }
+
+    internal fun parseTsv(lines: Sequence<String>): YokaiMasterData {
+        val nameById = LinkedHashMap<Long, String>()
+        val numberById = LinkedHashMap<Long, Int>()
+        val detailById = LinkedHashMap<Long, YokaiMasterDetail>()
+
+        lines.drop(1).forEach { line ->
+            if (line.isBlank()) return@forEach
+            val columns = line.split('\t')
+            if (columns.size < 14) return@forEach
+
+            val number = columns[0].toIntOrNull() ?: return@forEach
+            val id = parseHexUInt32(columns[1]) ?: return@forEach
+            val name = columns[2]
+            val yokaiClass = columns[3].toIntOrNull() ?: return@forEach
+            val hp = columns[4].toIntOrNull() ?: return@forEach
+            val power = columns[5].toIntOrNull() ?: return@forEach
+            val spirit = columns[6].toIntOrNull() ?: return@forEach
+            val defense = columns[7].toIntOrNull() ?: return@forEach
+            val speed = columns[8].toIntOrNull() ?: return@forEach
+            val growHp = columns[9].toIntOrNull() ?: return@forEach
+            val growPower = columns[10].toIntOrNull() ?: return@forEach
+            val growSpirit = columns[11].toIntOrNull() ?: return@forEach
+            val growDefense = columns[12].toIntOrNull() ?: return@forEach
+            val growSpeed = columns[13].toIntOrNull() ?: return@forEach
+
+            nameById[id] = name
+            numberById[id] = number
+            detailById[id] = YokaiMasterDetail(
+                baseStats = Stat5(
+                    hp = hp,
+                    power = power,
+                    spirit = spirit,
+                    defense = defense,
+                    speed = speed,
+                ),
+                growPattern = Stat5(
+                    hp = growHp,
+                    power = growPower,
+                    spirit = growSpirit,
+                    defense = growDefense,
+                    speed = growSpeed,
+                ),
+                yokaiClass = yokaiClass,
+            )
+        }
+
+        return YokaiMasterData(
+            nameById = nameById,
+            numberById = numberById,
+            detailById = detailById,
+            attitudes = fixedAttitudes,
+        )
+    }
+
+    private fun parseHexUInt32(value: String): Long? {
+        val normalized = value.removePrefix("0x").removePrefix("0X")
+        return normalized.toLongOrNull(16)?.let { it and 0xFFFF_FFFFL }
     }
 }
