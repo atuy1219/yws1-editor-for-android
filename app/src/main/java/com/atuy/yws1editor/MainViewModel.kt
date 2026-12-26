@@ -377,65 +377,130 @@ class MainViewModel : ViewModel() {
                         )
                         val withYokai = parser.applyEntries(section.decryptedData, snapshot.entries)
                         val withInventory = snapshot.inventoryItems.fold(withYokai) { current, item ->
+                            val originalHandle = readUInt32LeFromRaw(item.rawEntry, 0)
                             val originalItemId = readUInt32LeFromRaw(item.rawEntry, 4)
                             val originalQuantity = item.rawEntry.getOrNull(8)?.toInt()
-                            if (!item.isUsed) {
-                                return@fold current
-                            }
-                            val withItemId = if (item.itemId != originalItemId) {
-                                inventoryCodec.replaceItemId(
-                                    gameData = current,
-                                    entryIndex = item.index,
-                                    newItemId = item.itemId,
-                                )
-                            } else {
-                                current
-                            }
-                            if (item.quantity != originalQuantity) {
-                                inventoryCodec.replaceItemQuantity(
-                                    gameData = withItemId,
-                                    entryIndex = item.index,
-                                    newQuantity = item.quantity,
-                                    maximumQuantity = snapshot.safeItemQuantityCeilings[item.index]
-                                        ?: error("どうぐ[${item.index}]の安全上限がありません"),
-                                )
-                            } else {
-                                withItemId
+                            when {
+                                !item.isUsed && originalItemId != 0L -> {
+                                    inventoryCodec.deleteItem(current, item.index)
+                                }
+                                !item.isUsed -> current
+                                originalItemId == 0L || item.handle != originalHandle -> {
+                                    val cleared = if (originalItemId != 0L) {
+                                        inventoryCodec.deleteItem(current, item.index)
+                                    } else {
+                                        current
+                                    }
+                                    inventoryCodec.addItem(
+                                        gameData = cleared,
+                                        entryIndex = item.index,
+                                        handle = item.handle,
+                                        itemId = item.itemId,
+                                        quantity = item.quantity,
+                                        maximumQuantity = snapshot.safeItemQuantityCeilings[item.index] ?: 99,
+                                    )
+                                }
+                                else -> {
+                                    val withItemId = if (item.itemId != originalItemId) {
+                                        inventoryCodec.replaceItemId(
+                                            gameData = current,
+                                            entryIndex = item.index,
+                                            newItemId = item.itemId,
+                                        )
+                                    } else {
+                                        current
+                                    }
+                                    if (item.quantity != originalQuantity) {
+                                        inventoryCodec.replaceItemQuantity(
+                                            gameData = withItemId,
+                                            entryIndex = item.index,
+                                            newQuantity = item.quantity,
+                                            maximumQuantity = snapshot.safeItemQuantityCeilings[item.index]
+                                                ?: error("どうぐ[${item.index}]の安全上限がありません"),
+                                        )
+                                    } else {
+                                        withItemId
+                                    }
+                                }
                             }
                         }
                         val withEquipment = snapshot.equipmentItems.fold(withInventory) { current, item ->
+                            val originalHandle = readUInt32LeFromRaw(item.rawEntry, 0)
                             val originalItemId = readUInt32LeFromRaw(item.rawEntry, 4)
                             val originalOwnedCount = item.rawEntry.getOrNull(8)?.toInt()
-                            if (!item.isUsed) {
-                                return@fold current
-                            }
-                            val withEquipmentId = if (item.itemId != originalItemId) {
-                                inventoryCodec.replaceEquipmentId(
-                                    gameData = current,
-                                    entryIndex = item.index,
-                                    newItemId = item.itemId,
-                                )
-                            } else {
-                                current
-                            }
-                            if (item.ownedCount != originalOwnedCount) {
-                                inventoryCodec.replaceEquipmentOwnedCount(
-                                    gameData = withEquipmentId,
-                                    entryIndex = item.index,
-                                    newOwnedCount = item.ownedCount,
-                                )
-                            } else {
-                                withEquipmentId
+                            val originalEquippedCount = item.rawEntry.getOrNull(12)?.toInt()
+                            when {
+                                !item.isUsed && originalItemId != 0L -> {
+                                    val prepared = if ((originalEquippedCount ?: 0) > 0 && item.equippedCount == 0) {
+                                        inventoryCodec.replaceEquipmentEquippedCount(current, item.index, 0)
+                                    } else {
+                                        current
+                                    }
+                                    inventoryCodec.deleteEquipment(prepared, item.index)
+                                }
+                                !item.isUsed -> current
+                                originalItemId == 0L || item.handle != originalHandle -> {
+                                    val cleared = if (originalItemId != 0L) {
+                                        val prepared = if ((originalEquippedCount ?: 0) > 0) {
+                                            inventoryCodec.replaceEquipmentEquippedCount(current, item.index, 0)
+                                        } else {
+                                            current
+                                        }
+                                        inventoryCodec.deleteEquipment(prepared, item.index)
+                                    } else {
+                                        current
+                                    }
+                                    inventoryCodec.addEquipment(
+                                        gameData = cleared,
+                                        entryIndex = item.index,
+                                        handle = item.handle,
+                                        itemId = item.itemId,
+                                        ownedCount = item.ownedCount,
+                                    )
+                                }
+                                else -> {
+                                    val withEquipmentId = if (item.itemId != originalItemId) {
+                                        inventoryCodec.replaceEquipmentId(
+                                            gameData = current,
+                                            entryIndex = item.index,
+                                            newItemId = item.itemId,
+                                        )
+                                    } else {
+                                        current
+                                    }
+                                    val withEquippedCount = if (item.equippedCount != originalEquippedCount) {
+                                        inventoryCodec.replaceEquipmentEquippedCount(
+                                            gameData = withEquipmentId,
+                                            entryIndex = item.index,
+                                            newEquippedCount = item.equippedCount,
+                                        )
+                                    } else {
+                                        withEquipmentId
+                                    }
+                                    if (item.ownedCount != originalOwnedCount) {
+                                        inventoryCodec.replaceEquipmentOwnedCount(
+                                            gameData = withEquippedCount,
+                                            entryIndex = item.index,
+                                            newOwnedCount = item.ownedCount,
+                                        )
+                                    } else {
+                                        withEquippedCount
+                                    }
+                                }
                             }
                         }
                         val withGasha = snapshot.gashaStates.fold(withEquipment) { current, entry ->
                             gashaCodec.replaceEntry(current, entry)
                         }
+                        val withPartySynced = partyCodec.syncCollectionWithYokaiHandles(
+                            gameData = withGasha,
+                            validHandles = snapshot.entries.map { it.handle },
+                        )
                         val withParty = if (snapshot.partyMembers.isEmpty()) {
-                            withGasha
+                            withPartySynced
                         } else {
                             partyCodec.replacePartyMembers(
-                                gameData = withGasha,
+                                gameData = withPartySynced,
                                 handles = snapshot.partyMembers.map { it.yokaiHandle },
                             )
                         }
@@ -752,6 +817,216 @@ class MainViewModel : ViewModel() {
             state.copy(
                 equipmentItems = updated,
                 hasUnsavedChanges = state.hasUnsavedChanges || updated != state.equipmentItems,
+            )
+        }
+    }
+
+    fun addItem(itemId: Long, quantity: Int) {
+        if (isFileOperationBusy()) return
+        if (itemId !in saveDomainMasterData.itemNames) return
+        val normalizedQty = quantity.coerceIn(1, 99)
+        _uiState.update { state ->
+            val existing = state.inventoryItems.firstOrNull { it.isUsed && it.itemId == itemId }
+            if (existing != null) {
+                val name = saveDomainMasterData.itemNames[itemId] ?: "ID"
+                return@update state.copy(message = "$name はすでに所持しています (slot ${existing.index})")
+            }
+            val emptySlot = state.inventoryItems.firstOrNull { !it.isUsed }
+                ?: return@update state.copy(message = "どうぐの空き枠がありません（最大${InventoryCodec.ITEM_COUNT}枠）")
+            val handle = InventoryCodec.allocateItemHandle(state.inventoryItems, emptySlot.index)
+            val updated = state.inventoryItems.map { item ->
+                if (item.index == emptySlot.index) {
+                    InventoryItemEntry(
+                        index = emptySlot.index,
+                        handle = handle,
+                        itemId = itemId,
+                        quantity = normalizedQty,
+                        rawEntry = emptySlot.rawEntry,
+                    )
+                } else {
+                    item
+                }
+            }
+            val updatedCeilings = state.safeItemQuantityCeilings + (emptySlot.index to 99)
+            val name = saveDomainMasterData.itemNames[itemId] ?: "どうぐ"
+            state.copy(
+                inventoryItems = updated,
+                safeItemQuantityCeilings = updatedCeilings,
+                hasUnsavedChanges = true,
+                message = "$name を追加しました (slot ${emptySlot.index})",
+            )
+        }
+    }
+
+    fun deleteItem(entryIndex: Int) {
+        if (isFileOperationBusy()) return
+        _uiState.update { state ->
+            val target = state.inventoryItems.firstOrNull { it.index == entryIndex && it.isUsed }
+                ?: return@update state
+            val updated = state.inventoryItems.map { item ->
+                if (item.index == entryIndex) {
+                    item.copy(handle = 0L, itemId = 0L, quantity = 0)
+                } else {
+                    item
+                }
+            }
+            val name = saveDomainMasterData.itemNames[target.itemId] ?: "どうぐ"
+            state.copy(
+                inventoryItems = updated,
+                hasUnsavedChanges = true,
+                message = "$name を削除しました (slot $entryIndex)",
+            )
+        }
+    }
+
+    fun addEquipment(itemId: Long, ownedCount: Int) {
+        if (isFileOperationBusy()) return
+        if (itemId !in saveDomainMasterData.equipmentNames) return
+        val normalizedOwned = ownedCount.coerceIn(1, 99)
+        _uiState.update { state ->
+            val existing = state.equipmentItems.firstOrNull { it.isUsed && it.itemId == itemId }
+            if (existing != null) {
+                val name = saveDomainMasterData.equipmentNames[itemId] ?: "ID"
+                return@update state.copy(message = "$name はすでに所持しています (slot ${existing.index})")
+            }
+            val emptySlot = state.equipmentItems.firstOrNull { !it.isUsed }
+                ?: return@update state.copy(message = "そうびの空き枠がありません（最大${InventoryCodec.EQUIPMENT_COUNT}枠）")
+            val handle = InventoryCodec.allocateEquipmentHandle(state.equipmentItems, emptySlot.index)
+            val updated = state.equipmentItems.map { item ->
+                if (item.index == emptySlot.index) {
+                    EquipmentEntry(
+                        index = emptySlot.index,
+                        handle = handle,
+                        itemId = itemId,
+                        ownedCount = normalizedOwned,
+                        equippedCount = 0,
+                        rawEntry = emptySlot.rawEntry,
+                    )
+                } else {
+                    item
+                }
+            }
+            val name = saveDomainMasterData.equipmentNames[itemId] ?: "そうび"
+            state.copy(
+                equipmentItems = updated,
+                hasUnsavedChanges = true,
+                message = "$name を追加しました (slot ${emptySlot.index})",
+            )
+        }
+    }
+
+    fun deleteEquipment(entryIndex: Int) {
+        if (isFileOperationBusy()) return
+        _uiState.update { state ->
+            val target = state.equipmentItems.firstOrNull { it.index == entryIndex && it.isUsed }
+                ?: return@update state
+            if (target.equippedCount > 0) {
+                return@update state.copy(message = "装備中(${target.equippedCount})のそうびは削除できません")
+            }
+            val updated = state.equipmentItems.map { item ->
+                if (item.index == entryIndex) {
+                    item.copy(handle = 0L, itemId = 0L, ownedCount = 0, equippedCount = 0)
+                } else {
+                    item
+                }
+            }
+            val name = saveDomainMasterData.equipmentNames[target.itemId] ?: "そうび"
+            state.copy(
+                equipmentItems = updated,
+                hasUnsavedChanges = true,
+                message = "$name を削除しました (slot $entryIndex)",
+            )
+        }
+    }
+
+    fun addYokai(yokaiId: Long, level: Int) {
+        if (isFileOperationBusy()) return
+        val maxLevel = if (_uiState.value.isCheatMode) CHEAT_LEVEL_MAX else NORMAL_LEVEL_MAX
+        val normalizedLevel = level.coerceIn(1, maxLevel)
+        _uiState.update { state ->
+            val usedSlots = state.entries.map { it.slot }.toSet()
+            val emptySlot = (0 until YokaiParser.MAX_YOKAI).firstOrNull { it !in usedSlots }
+                ?: return@update state.copy(message = "妖怪の空き枠がありません（最大${YokaiParser.MAX_YOKAI}体）")
+            val handle = YokaiParser.allocateHandle(state.entries, emptySlot)
+            val detail = masterData.detailById[yokaiId]
+            val name = masterData.nameById[yokaiId] ?: "(名前なし)"
+            val newEntry = YokaiEntry(
+                slot = emptySlot,
+                handle = handle,
+                id = yokaiId,
+                name = name,
+                level = normalizedLevel,
+                attackLevel = 1,
+                techniqueLevel = 1,
+                soultimateLevel = 1,
+                attitudeId = 1,
+                majimeCorrection = 0,
+                stateFlags = 0,
+                iva = YokaiStatRules.normalizeIva(Stat5(0, 0, 0, 0, 0), detail?.yokaiClass),
+                ivb1 = Stat5(2, 2, 2, 2, 2),
+                ivb2 = Stat5(0, 0, 0, 0, 0),
+                cb = Stat5(0, 0, 0, 0, 0),
+                baseStats = detail?.baseStats,
+                growPattern = detail?.growPattern,
+                yokaiClass = detail?.yokaiClass,
+                equipHandle = 0L,
+            )
+            val updatedEntries = (state.entries + newEntry).sortedBy { it.slot }
+            val updatedEncyclopedia = state.encyclopediaEntries.map { enc ->
+                if (enc.id == yokaiId) enc.copy(met = true, owned = true) else enc
+            }
+            state.copy(
+                entries = updatedEntries,
+                expandedYokaiSlot = emptySlot,
+                encyclopediaEntries = updatedEncyclopedia,
+                hasUnsavedChanges = true,
+                message = "$name を追加しました (Slot $emptySlot)",
+            )
+        }
+    }
+
+    fun deleteYokai(slot: Int) {
+        if (isFileOperationBusy()) return
+        _uiState.update { state ->
+            val target = state.entries.firstOrNull { it.slot == slot } ?: return@update state
+            if (state.entries.size <= 1) {
+                return@update state.copy(message = "最後の1体の妖怪は削除できません")
+            }
+            if (!state.isCheatMode && (target.stateFlags and YokaiParser.STATE_FLAG_PT_LOCK) != 0) {
+                return@update state.copy(message = "おわかれ不可（ロック中）の妖怪は削除できません")
+            }
+            val inParty = state.partyMembers.any { it.yokaiHandle == target.handle }
+            val activePartyCount = state.partyMembers.count { it.yokaiHandle != 0L }
+            if (inParty && activePartyCount <= 1) {
+                return@update state.copy(message = "パーティ最後の1体は削除できません")
+            }
+            val updatedEntries = state.entries.filterNot { it.slot == slot }
+            val updatedParty = state.partyMembers.map { member ->
+                if (member.yokaiHandle == target.handle) {
+                    member.copy(yokaiHandle = 0L, yokaiSlot = null, yokaiName = "未設定")
+                } else {
+                    member
+                }
+            }
+            val updatedEquipment = if (target.equipHandle != 0L) {
+                state.equipmentItems.map { eq ->
+                    if (eq.isUsed && eq.handle == target.equipHandle && eq.equippedCount > 0) {
+                        eq.copy(equippedCount = eq.equippedCount - 1)
+                    } else {
+                        eq
+                    }
+                }
+            } else {
+                state.equipmentItems
+            }
+            state.copy(
+                entries = updatedEntries,
+                expandedYokaiSlot = if (state.expandedYokaiSlot == slot) null else state.expandedYokaiSlot,
+                selectedSlot = if (state.selectedSlot == slot) null else state.selectedSlot,
+                partyMembers = updatedParty,
+                equipmentItems = updatedEquipment,
+                hasUnsavedChanges = true,
+                message = "${target.name} を削除しました (Slot $slot)",
             )
         }
     }

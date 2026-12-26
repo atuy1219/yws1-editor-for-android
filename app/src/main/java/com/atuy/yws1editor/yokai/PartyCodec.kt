@@ -34,6 +34,53 @@ class PartyCodec {
     }
 
     /**
+     * Synchronizes the 241-slot ywPartyCollection with the active yokai handle set:
+     * - Removes any handle no longer present in [validHandles] (sets slot to 0).
+     * - Inserts any newly added handle into the first empty reserve slot (6..240).
+     */
+    fun syncCollectionWithYokaiHandles(
+        gameData: ByteArray,
+        validHandles: Collection<Long>,
+    ): ByteArray {
+        val collection = findPartyCollection(gameData) ?: return gameData
+        requireCollectionSize(gameData, collection)
+
+        val normalizedValid = validHandles.asSequence()
+            .map { it.normalizedU32() }
+            .filter { it != 0L }
+            .toList()
+        val validSet = normalizedValid.toSet()
+
+        val slots = MutableList(COLLECTION_SIZE) { index ->
+            readUInt32Le(gameData, collection.payloadOffset + index * Int.SIZE_BYTES)
+        }
+
+        // Remove handles of deleted yokai.
+        for (i in slots.indices) {
+            if (slots[i] != 0L && slots[i] !in validSet) {
+                slots[i] = 0L
+            }
+        }
+
+        // Insert newly added handles into reserve (6..240), falling back to active if needed.
+        val present = slots.asSequence().filter { it != 0L }.toMutableSet()
+        for (handle in normalizedValid) {
+            if (handle in present) continue
+            val emptySlot = (PARTY_SIZE until COLLECTION_SIZE).firstOrNull { slots[it] == 0L }
+                ?: (0 until PARTY_SIZE).firstOrNull { slots[it] == 0L }
+                ?: throw IOException("パーティ所属領域に新規妖怪 ${formatU32(handle)} を登録する空き枠がありません")
+            slots[emptySlot] = handle
+            present.add(handle)
+        }
+
+        val out = gameData.copyOf()
+        slots.forEachIndexed { index, handle ->
+            writeUInt32Le(out, collection.payloadOffset + index * Int.SIZE_BYTES, handle)
+        }
+        return out
+    }
+
+    /**
      * Rebuilds the six active slots using the same effective operations as
      * ywPartyCollection::Add and ywPartyCollection::Swap. Handles already in
      * the 241-slot collection are swapped. A valid character handle dropped

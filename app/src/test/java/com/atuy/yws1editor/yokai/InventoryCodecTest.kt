@@ -175,6 +175,78 @@ class InventoryCodecTest {
         assertThrows(IOException::class.java) { codec.decode(data) }
     }
 
+    @Test
+    fun addsAndDeletesConsumeItemInEmptySlot() {
+        val data = fixture()
+        val handle = InventoryCodec.buildHandle(InventoryCodec.CATEGORY_CONSUME, slotIndex = 3, serial = 1)
+        val added = codec.addItem(data, entryIndex = 3, handle = handle, itemId = 0x11223344L, quantity = 5)
+
+        val decoded = codec.decode(added)
+        assertTrue(decoded.items[3].isUsed)
+        assertEquals(handle, decoded.items[3].handle)
+        assertEquals(0x11223344L, decoded.items[3].itemId)
+        assertEquals(5, decoded.items[3].quantity)
+
+        assertThrows(IOException::class.java) {
+            codec.addItem(added, entryIndex = 3, handle = handle, itemId = 0x55667788L, quantity = 1)
+        }
+
+        val deleted = codec.deleteItem(added, entryIndex = 3)
+        val afterDelete = codec.decode(deleted)
+        assertFalse(afterDelete.items[3].isUsed)
+        assertEquals(0L, afterDelete.items[3].handle)
+        assertEquals(0, afterDelete.items[3].quantity)
+    }
+
+    @Test
+    fun addsAndDeletesEquipmentWithEquippedCountGuard() {
+        val data = fixture()
+        val handle = InventoryCodec.buildHandle(InventoryCodec.CATEGORY_EQUIPMENT, slotIndex = 2, serial = 4)
+        val added = codec.addEquipment(data, entryIndex = 2, handle = handle, itemId = 0xAABBCCDDL, ownedCount = 3)
+
+        val decoded = codec.decode(added)
+        assertTrue(decoded.equipment[2].isUsed)
+        assertEquals(handle, decoded.equipment[2].handle)
+        assertEquals(0xAABBCCDDL, decoded.equipment[2].itemId)
+        assertEquals(3, decoded.equipment[2].ownedCount)
+        assertEquals(0, decoded.equipment[2].equippedCount)
+
+        val equipped = codec.replaceEquipmentEquippedCount(added, entryIndex = 2, newEquippedCount = 1)
+        assertThrows(IOException::class.java) {
+            codec.deleteEquipment(equipped, entryIndex = 2)
+        }
+
+        val unequipped = codec.replaceEquipmentEquippedCount(equipped, entryIndex = 2, newEquippedCount = 0)
+        val deleted = codec.deleteEquipment(unequipped, entryIndex = 2)
+        val afterDelete = codec.decode(deleted)
+        assertFalse(afterDelete.equipment[2].isUsed)
+        assertEquals(0L, afterDelete.equipment[2].handle)
+    }
+
+    @Test
+    fun allocatesUniqueGenericHandlesWithExpectedCategoryBits() {
+        val existingItem = InventoryItemEntry(
+            index = 0,
+            handle = InventoryCodec.buildHandle(InventoryCodec.CATEGORY_CONSUME, 0, 5),
+            itemId = 1L,
+            quantity = 1,
+            rawEntry = ByteArray(12),
+        )
+        val nextItemHandle = InventoryCodec.allocateItemHandle(listOf(existingItem), entryIndex = 1)
+        assertEquals(0x00060001L, nextItemHandle)
+
+        val existingEq = EquipmentEntry(
+            index = 0,
+            handle = InventoryCodec.buildHandle(InventoryCodec.CATEGORY_EQUIPMENT, 0, 7),
+            itemId = 1L,
+            ownedCount = 1,
+            equippedCount = 0,
+            rawEntry = ByteArray(16),
+        )
+        val nextEqHandle = InventoryCodec.allocateEquipmentHandle(listOf(existingEq), entryIndex = 4)
+        assertEquals(0x00081004L, nextEqHandle)
+    }
+
     private fun fixture(): ByteArray = ByteArray(
         InventoryCodec.KEY_ITEM_OFFSET + InventoryCodec.KEY_ITEM_COUNT * InventoryCodec.KEY_ITEM_STRIDE,
     )

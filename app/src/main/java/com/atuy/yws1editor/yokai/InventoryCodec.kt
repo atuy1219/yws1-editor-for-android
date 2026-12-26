@@ -50,11 +50,60 @@ class InventoryCodec {
         const val KEY_ITEM_COUNT = 150
         const val KEY_ITEM_STRIDE = 8
 
+        const val CATEGORY_CONSUME = 0
+        const val CATEGORY_EQUIPMENT = 1
+        const val CATEGORY_IMPORTANT = 2
+
         private const val HANDLE_FIELD = 0x00
         private const val ID_FIELD = 0x04
         private const val QUANTITY_FIELD = 0x08
         private const val EQUIPPED_FIELD = 0x0c
         private const val SERIALIZED_SIGNED_BYTE_MAX = 127
+
+        /**
+         * Matches yw::util::GENERIC_HANDLE<u32, 12, 4, 16>:
+         * bits 0..11 = slotIndex, bits 12..15 = category, bits 16..31 = serial.
+         */
+        fun buildHandle(category: Int, slotIndex: Int, serial: Int): Long {
+            val s = serial and 0xFFFF
+            val c = category and 0x0F
+            val idx = slotIndex and 0x0FFF
+            return ((s.toLong() shl 16) or (c.toLong() shl 12) or idx.toLong()) and 0xFFFFFFFFL
+        }
+
+        fun allocateItemHandle(items: List<InventoryItemEntry>, entryIndex: Int): Long {
+            return allocateHandle(
+                existingHandles = items.asSequence().filter { it.isUsed }.map { it.handle },
+                category = CATEGORY_CONSUME,
+                slotIndex = entryIndex,
+            )
+        }
+
+        fun allocateEquipmentHandle(equipment: List<EquipmentEntry>, entryIndex: Int): Long {
+            return allocateHandle(
+                existingHandles = equipment.asSequence().filter { it.isUsed }.map { it.handle },
+                category = CATEGORY_EQUIPMENT,
+                slotIndex = entryIndex,
+            )
+        }
+
+        private fun allocateHandle(
+            existingHandles: Sequence<Long>,
+            category: Int,
+            slotIndex: Int,
+        ): Long {
+            val usedHandles = existingHandles.toSet()
+            val maxSerial = usedHandles.maxOfOrNull { ((it ushr 16) and 0xFFFFL).toInt() } ?: 0
+            var serial = if (maxSerial in 1 until 0xFFFF) maxSerial + 1 else 1
+            repeat(0xFFFF) {
+                val candidate = buildHandle(category, slotIndex, serial)
+                if (candidate != 0L && candidate !in usedHandles) {
+                    return candidate
+                }
+                serial = if (serial >= 0xFFFF) 1 else serial + 1
+            }
+            return buildHandle(category, slotIndex, 1)
+        }
     }
 
     fun decode(gameData: ByteArray): InventorySnapshot {
@@ -112,6 +161,56 @@ class InventoryCodec {
     }
 
     /**
+     * Adds a new consume item into an empty slot.
+     * DeserializeConsume scans all 256 slots and skips itemId == 0.
+     */
+    fun addItem(
+        gameData: ByteArray,
+        entryIndex: Int,
+        handle: Long,
+        itemId: Long,
+        quantity: Int,
+        maximumQuantity: Int = 99,
+    ): ByteArray {
+        if (entryIndex !in 0 until ITEM_COUNT) throw IOException("どうぐentry番号が不正です")
+        SaveDataBinary.requireRange(gameData, ITEM_OFFSET, ITEM_COUNT * ITEM_STRIDE, "どうぐ領域")
+        if (itemId == 0L) throw IOException("どうぐIDに0は指定できません")
+        if (handle == 0L) throw IOException("どうぐハンドルに0は指定できません")
+        if (maximumQuantity !in 0..SERIALIZED_SIGNED_BYTE_MAX) {
+            throw IOException("どうぐ数量上限が不正です")
+        }
+        if (quantity !in 1..maximumQuantity) {
+            throw IOException("新規どうぐ数量は1～${maximumQuantity}の範囲で指定してください")
+        }
+
+        val offset = ITEM_OFFSET + entryIndex * ITEM_STRIDE
+        if (SaveDataBinary.readUInt32Le(gameData, offset + ID_FIELD) != 0L) {
+            throw IOException("どうぐ[$entryIndex]はすでに使用中です")
+        }
+        val out = gameData.copyOf()
+        out.fill(0, offset, offset + ITEM_STRIDE)
+        writeUInt32Le(out, offset + HANDLE_FIELD, handle)
+        writeUInt32Le(out, offset + ID_FIELD, itemId)
+        out[offset + QUANTITY_FIELD] = quantity.toByte()
+        return out
+    }
+
+    /**
+     * Deletes an existing consume item by zero-clearing its 12-byte slot.
+     */
+    fun deleteItem(
+        gameData: ByteArray,
+        entryIndex: Int,
+    ): ByteArray {
+        if (entryIndex !in 0 until ITEM_COUNT) throw IOException("どうぐentry番号が不正です")
+        SaveDataBinary.requireRange(gameData, ITEM_OFFSET, ITEM_COUNT * ITEM_STRIDE, "どうぐ領域")
+        val offset = ITEM_OFFSET + entryIndex * ITEM_STRIDE
+        val out = gameData.copyOf()
+        out.fill(0, offset, offset + ITEM_STRIDE)
+        return out
+    }
+
+    /**
      * Changes only the low byte of an existing item's serialized quantity.
      * Limited to 0-99.
      */
@@ -158,6 +257,84 @@ class InventoryCodec {
         }
         val out = gameData.copyOf()
         writeUInt32Le(out, offset + ID_FIELD, newItemId)
+        return out
+    }
+
+    /**
+     * Adds a new equipment item into an empty slot with equippedCount = 0.
+     * Existing equipment handles are left untouched to preserve yokai +0x48 references.
+     */
+    fun addEquipment(
+        gameData: ByteArray,
+        entryIndex: Int,
+        handle: Long,
+        itemId: Long,
+        ownedCount: Int,
+    ): ByteArray {
+        if (entryIndex !in 0 until EQUIPMENT_COUNT) throw IOException("そうびentry番号が不正です")
+        SaveDataBinary.requireRange(gameData, EQUIPMENT_OFFSET, EQUIPMENT_COUNT * EQUIPMENT_STRIDE, "そうび領域")
+        if (itemId == 0L) throw IOException("そうびIDに0は指定できません")
+        if (handle == 0L) throw IOException("そうびハンドルに0は指定できません")
+        if (ownedCount !in 1..99) {
+            throw IOException("新規そうび所持数は1～99の範囲で指定してください")
+        }
+
+        val offset = EQUIPMENT_OFFSET + entryIndex * EQUIPMENT_STRIDE
+        if (SaveDataBinary.readUInt32Le(gameData, offset + ID_FIELD) != 0L) {
+            throw IOException("そうび[$entryIndex]はすでに使用中です")
+        }
+        val out = gameData.copyOf()
+        out.fill(0, offset, offset + EQUIPMENT_STRIDE)
+        writeUInt32Le(out, offset + HANDLE_FIELD, handle)
+        writeUInt32Le(out, offset + ID_FIELD, itemId)
+        out[offset + QUANTITY_FIELD] = ownedCount.toByte()
+        out[offset + EQUIPPED_FIELD] = 0
+        return out
+    }
+
+    /**
+     * Deletes an equipment entry only when equippedCount == 0.
+     */
+    fun deleteEquipment(
+        gameData: ByteArray,
+        entryIndex: Int,
+    ): ByteArray {
+        if (entryIndex !in 0 until EQUIPMENT_COUNT) throw IOException("そうびentry番号が不正です")
+        SaveDataBinary.requireRange(gameData, EQUIPMENT_OFFSET, EQUIPMENT_COUNT * EQUIPMENT_STRIDE, "そうび領域")
+        val offset = EQUIPMENT_OFFSET + entryIndex * EQUIPMENT_STRIDE
+        val itemId = SaveDataBinary.readUInt32Le(gameData, offset + ID_FIELD)
+        if (itemId != 0L) {
+            val equippedCount = readSignedCount(gameData, offset + EQUIPPED_FIELD, "そうび[$entryIndex]の装備中数")
+            if (equippedCount > 0) {
+                throw IOException("装備中(${equippedCount})のそうび[$entryIndex]は削除できません")
+            }
+        }
+        val out = gameData.copyOf()
+        out.fill(0, offset, offset + EQUIPMENT_STRIDE)
+        return out
+    }
+
+    /**
+     * Updates the equipped count of an existing equipment entry (e.g. when unequipping a deleted yokai).
+     */
+    fun replaceEquipmentEquippedCount(
+        gameData: ByteArray,
+        entryIndex: Int,
+        newEquippedCount: Int,
+    ): ByteArray {
+        if (entryIndex !in 0 until EQUIPMENT_COUNT) throw IOException("そうびentry番号が不正です")
+        SaveDataBinary.requireRange(gameData, EQUIPMENT_OFFSET, EQUIPMENT_COUNT * EQUIPMENT_STRIDE, "そうび領域")
+        val offset = EQUIPMENT_OFFSET + entryIndex * EQUIPMENT_STRIDE
+        val itemId = SaveDataBinary.readUInt32Le(gameData, offset + ID_FIELD)
+        if (itemId == 0L) {
+            throw IOException("空欄のそうびentryは変更できません")
+        }
+        val ownedCount = readSignedCount(gameData, offset + QUANTITY_FIELD, "そうび[$entryIndex]の所持数")
+        if (newEquippedCount !in 0..ownedCount) {
+            throw IOException("そうび[$entryIndex]の装備中数は0～${ownedCount}の範囲で指定してください")
+        }
+        val out = gameData.copyOf()
+        out[offset + EQUIPPED_FIELD] = newEquippedCount.toByte()
         return out
     }
 

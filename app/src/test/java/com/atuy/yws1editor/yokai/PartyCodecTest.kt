@@ -156,6 +156,22 @@ class PartyCodecTest {
         assertTrue(codec.decode(ByteArray(32), emptyList()).isEmpty())
     }
 
+    @Test
+    fun syncCollectionRemovesDeletedHandlesAndInsertsNewHandlesIntoReserve() {
+        val active = handles(1, 2, 3, 4, 5, 6)
+        val reserve = listOf(handle(7))
+        val gameData = buildGameData(collection(active = active, reserve = reserve))
+
+        val newHandle = handle(8)
+        val validHandles = listOf(active[0], active[1], active[3], active[4], active[5], newHandle)
+        val updated = codec.syncCollectionWithYokaiHandles(gameData, validHandles)
+        val updatedCollection = readCollectionHandles(updated)
+
+        assertEquals(0L, updatedCollection[2])
+        assertEquals(newHandle, updatedCollection[PartyCodec.PARTY_SIZE])
+        assertEquals(validHandles.toSet(), updatedCollection.filter { it != 0L }.toSet())
+    }
+
     private fun assertIOExceptionContains(expected: String, block: () -> Unit) {
         try {
             block()

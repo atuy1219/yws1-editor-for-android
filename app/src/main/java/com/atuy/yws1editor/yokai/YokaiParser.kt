@@ -5,10 +5,33 @@ import java.nio.charset.Charset
 class YokaiParser(
     private val masterData: YokaiMasterData = YokaiMasterData.EMPTY,
 ) {
+    companion object {
+        const val YOKAI_START = 0x1D40
+        const val YOKAI_SIZE = 0x7C
+        const val MAX_YOKAI = 240
+        const val STATE_FLAG_PT_LOCK = 0x01
 
-    private val yokaiStart = 0x1D40
-    private val yokaiSize = 0x7C
-    private val maxYokai = 240
+        /**
+         * Matches yw::util::GENERIC_HANDLE<u32, 12, 4, 16> for player yokai (category = 0).
+         */
+        fun allocateHandle(entries: List<YokaiEntry>, slot: Int): Long {
+            val usedHandles = entries.map { it.handle }.toSet()
+            val maxSerial = usedHandles.maxOfOrNull { ((it ushr 16) and 0xFFFFL).toInt() } ?: 0
+            var serial = if (maxSerial in 1 until 0xFFFF) maxSerial + 1 else 1
+            repeat(0xFFFF) {
+                val candidate = InventoryCodec.buildHandle(0, slot, serial)
+                if (candidate != 0L && candidate !in usedHandles) {
+                    return candidate
+                }
+                serial = if (serial >= 0xFFFF) 1 else serial + 1
+            }
+            return InventoryCodec.buildHandle(0, slot, 1)
+        }
+    }
+
+    private val yokaiStart = YOKAI_START
+    private val yokaiSize = YOKAI_SIZE
+    private val maxYokai = MAX_YOKAI
 
     fun parse(game0Data: ByteArray): List<YokaiEntry> {
         val result = mutableListOf<YokaiEntry>()
@@ -25,6 +48,7 @@ class YokaiParser(
             val end = rawName.indexOf(0).let { if (it < 0) rawName.size else it }
             val name = rawName.copyOfRange(0, end).toString(Charset.forName("UTF-8"))
 
+            val equipHandle = readIntLe(game0Data, base + 0x48).toLong() and 0xFFFFFFFFL
             val level = game0Data[base + 0x74].toInt() and 0xFF
             val attackLevel = game0Data[base + 0x4E].toInt() and 0xFF
             val techniqueLevel = game0Data[base + 0x52].toInt() and 0xFF
@@ -103,6 +127,7 @@ class YokaiParser(
                     baseStats = detail?.baseStats,
                     growPattern = detail?.growPattern,
                     yokaiClass = detail?.yokaiClass,
+                    equipHandle = equipHandle,
                 )
             )
         }
@@ -112,10 +137,30 @@ class YokaiParser(
 
     fun applyEntries(baseGame0Data: ByteArray, entries: List<YokaiEntry>): ByteArray {
         val out = baseGame0Data.copyOf()
+        val entriesBySlot = entries.associateBy { it.slot }
 
-        for (entry in entries) {
-            val base = yokaiStart + entry.slot * yokaiSize
-            if (base + yokaiSize > out.size) continue
+        for (slot in 0 until maxYokai) {
+            val base = yokaiStart + slot * yokaiSize
+            if (base + yokaiSize > out.size) break
+            val existingHandle = readIntLe(out, base + 0x00).toLong() and 0xFFFFFFFFL
+            val existingId = readIntLe(out, base + 0x04).toLong() and 0xFFFFFFFFL
+            val entry = entriesBySlot[slot]
+            if (entry == null) {
+                if (existingId != 0L && existingId != 0xFFFFFFFFL) {
+                    out.fill(0, base, base + yokaiSize)
+                }
+                continue
+            }
+
+            val isNewSlot = existingId == 0L || existingId == 0xFFFFFFFFL || existingHandle != entry.handle
+            if (isNewSlot) {
+                out.fill(0, base, base + yokaiSize)
+                writeIntLe(out, base + 0x00, entry.handle.toInt())
+                writeIntLe(out, base + 0x48, entry.equipHandle.toInt())
+                val initialHp = (YokaiStatusCalculator.calculate(entry)?.hp ?: 1).coerceIn(1, 0xFFFF)
+                writeUInt16Le(out, base + 0x5C, initialHp)
+                writeUInt16Le(out, base + 0x72, ((entry.handle ushr 16) and 0xFFFFL).toInt())
+            }
 
             writeIntLe(out, base + 0x04, entry.id.toInt())
             out[base + 0x74] = clamp(entry.level, 0, 255).toByte()
@@ -167,6 +212,11 @@ class YokaiParser(
         data[offset + 1] = ((value ushr 8) and 0xFF).toByte()
         data[offset + 2] = ((value ushr 16) and 0xFF).toByte()
         data[offset + 3] = ((value ushr 24) and 0xFF).toByte()
+    }
+
+    private fun writeUInt16Le(data: ByteArray, offset: Int, value: Int) {
+        data[offset] = (value and 0xFF).toByte()
+        data[offset + 1] = ((value ushr 8) and 0xFF).toByte()
     }
 
     private fun clamp(value: Int, min: Int, max: Int): Int {
