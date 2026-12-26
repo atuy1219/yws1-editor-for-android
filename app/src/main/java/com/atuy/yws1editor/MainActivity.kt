@@ -25,6 +25,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -58,7 +60,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -107,6 +111,7 @@ import java.io.File
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -645,8 +650,37 @@ private fun EditorScreen(
         }
     }
 
+    val tabs = EditorTopTab.entries
+    val pagerState = rememberPagerState(
+        initialPage = state.selectedTopTab.ordinal,
+        pageCount = { tabs.size },
+    )
+    val latestSelectedTab by rememberUpdatedState(state.selectedTopTab)
+    val latestOnTabSelect by rememberUpdatedState(onTabSelect)
+
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.isScrollInProgress to pagerState.currentPage }
+            .distinctUntilChanged()
+            .collect { (isScrolling, currentPage) ->
+                if (!isScrolling) {
+                    val tab = tabs[currentPage]
+                    if (latestSelectedTab != tab) {
+                        latestOnTabSelect(tab)
+                    }
+                }
+            }
+    }
+
+    LaunchedEffect(pagerState.currentPage) {
+        topChromeOffsetPx = 0f
+    }
+
     LaunchedEffect(state.selectedTopTab) {
         topChromeOffsetPx = 0f
+        val targetPage = state.selectedTopTab.ordinal
+        if (pagerState.currentPage != targetPage) {
+            pagerState.animateScrollToPage(targetPage)
+        }
     }
 
     val topChromeVisibleHeightDp = with(density) {
@@ -691,131 +725,139 @@ private fun EditorScreen(
                 }
             }
 
-            when (state.selectedTopTab) {
-                EditorTopTab.Yokai -> YokaiTabContent(
-                    entries = state.entries,
-                    expandedSlot = state.expandedYokaiSlot,
-                    yokaiOptions = yokaiOptions,
-                    attitudes = state.attitudes,
-                    isCheatMode = isCheatMode,
-                    onCheatModeChange = onCheatModeChange,
-                    levelInputMax = if (isCheatMode) 255 else 99,
-                    ivaInputMin = if (isCheatMode) -128 else 0,
-                    ivaInputMax = if (isCheatMode) 127 else 8,
-                    cbInputMin = if (isCheatMode) -128 else 0,
-                    cbInputMax = if (isCheatMode) 127 else 20,
-                    onCardClick = onYokaiCardClick,
-                    onYokaiChange = onYokaiChange,
-                    onLevelChange = onLevelChange,
-                    onAttitudeChange = onAttitudeChange,
-                    onAttackLevelChange = onAttackLevelChange,
-                    onTechniqueLevelChange = onTechniqueLevelChange,
-                    onSoultimateLevelChange = onSoultimateLevelChange,
-                    onMajimeCorrectionChange = onMajimeCorrectionChange,
-                    onStateFlagChange = onStateFlagChange,
-                    onStatChange = onStatChange,
-                    modifier = Modifier.fillMaxSize(),
-                )
+            HorizontalPager(
+                state = pagerState,
+                beyondViewportPageCount = 1,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) { page ->
+                when (tabs[page]) {
+                    EditorTopTab.Yokai -> YokaiTabContent(
+                        entries = state.entries,
+                        expandedSlot = state.expandedYokaiSlot,
+                        yokaiOptions = yokaiOptions,
+                        attitudes = state.attitudes,
+                        isCheatMode = isCheatMode,
+                        onCheatModeChange = onCheatModeChange,
+                        levelInputMax = if (isCheatMode) 255 else 99,
+                        ivaInputMin = if (isCheatMode) -128 else 0,
+                        ivaInputMax = if (isCheatMode) 127 else 8,
+                        cbInputMin = if (isCheatMode) -128 else 0,
+                        cbInputMax = if (isCheatMode) 127 else 20,
+                        onCardClick = onYokaiCardClick,
+                        onYokaiChange = onYokaiChange,
+                        onLevelChange = onLevelChange,
+                        onAttitudeChange = onAttitudeChange,
+                        onAttackLevelChange = onAttackLevelChange,
+                        onTechniqueLevelChange = onTechniqueLevelChange,
+                        onSoultimateLevelChange = onSoultimateLevelChange,
+                        onMajimeCorrectionChange = onMajimeCorrectionChange,
+                        onStateFlagChange = onStateFlagChange,
+                        onStatChange = onStatChange,
+                        modifier = Modifier.fillMaxSize(),
+                    )
 
-                EditorTopTab.Info -> SaveInfoEditorSection(
-                    playHours = state.playHours,
-                    playMinutes = state.playMinutes,
-                    money = state.money,
-                    playerName = state.playerName,
-                    playerNameError = state.playerNameError,
-                    saveYear = state.saveYear,
-                    saveMonth = state.saveMonth,
-                    saveDay = state.saveDay,
-                    saveHour = state.saveHour,
-                    saveMinute = state.saveMinute,
-                    onPlayHoursChange = onPlayHoursChange,
-                    onPlayMinutesChange = onPlayMinutesChange,
-                    onMoneyChange = onMoneyChange,
-                    onPlayerNameChange = onPlayerNameChange,
-                    onSaveYearChange = onSaveYearChange,
-                    onSaveMonthChange = onSaveMonthChange,
-                    onSaveDayChange = onSaveDayChange,
-                    onSaveHourChange = onSaveHourChange,
-                    onSaveMinuteChange = onSaveMinuteChange,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(12.dp),
-                )
+                    EditorTopTab.Info -> SaveInfoEditorSection(
+                        playHours = state.playHours,
+                        playMinutes = state.playMinutes,
+                        money = state.money,
+                        playerName = state.playerName,
+                        playerNameError = state.playerNameError,
+                        saveYear = state.saveYear,
+                        saveMonth = state.saveMonth,
+                        saveDay = state.saveDay,
+                        saveHour = state.saveHour,
+                        saveMinute = state.saveMinute,
+                        onPlayHoursChange = onPlayHoursChange,
+                        onPlayMinutesChange = onPlayMinutesChange,
+                        onMoneyChange = onMoneyChange,
+                        onPlayerNameChange = onPlayerNameChange,
+                        onSaveYearChange = onSaveYearChange,
+                        onSaveMonthChange = onSaveMonthChange,
+                        onSaveDayChange = onSaveDayChange,
+                        onSaveHourChange = onSaveHourChange,
+                        onSaveMinuteChange = onSaveMinuteChange,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(12.dp),
+                    )
 
-                EditorTopTab.Item -> ItemTabContent(
-                    entries = state.inventoryItems,
-                    names = state.itemNames,
-                    options = state.itemKindOptions,
-                    enabled = !fileOperationBusy,
-                    onQuantityChange = onItemQuantityChange,
-                    onKindChange = onItemKindChange,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                    EditorTopTab.Item -> ItemTabContent(
+                        entries = state.inventoryItems,
+                        names = state.itemNames,
+                        options = state.itemKindOptions,
+                        enabled = !fileOperationBusy,
+                        onQuantityChange = onItemQuantityChange,
+                        onKindChange = onItemKindChange,
+                        modifier = Modifier.fillMaxSize(),
+                    )
 
-                EditorTopTab.Equipment -> EquipmentTabContent(
-                    entries = state.equipmentItems,
-                    names = state.equipmentNames,
-                    options = state.equipmentKindOptions,
-                    enabled = !fileOperationBusy,
-                    onKindChange = onEquipmentKindChange,
-                    onOwnedCountChange = onEquipmentOwnedCountChange,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                    EditorTopTab.Equipment -> EquipmentTabContent(
+                        entries = state.equipmentItems,
+                        names = state.equipmentNames,
+                        options = state.equipmentKindOptions,
+                        enabled = !fileOperationBusy,
+                        onKindChange = onEquipmentKindChange,
+                        onOwnedCountChange = onEquipmentOwnedCountChange,
+                        modifier = Modifier.fillMaxSize(),
+                    )
 
-                EditorTopTab.KeyItem -> KeyItemTabContent(
-                    entries = state.keyItems,
-                    names = state.keyItemNames,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                    EditorTopTab.KeyItem -> KeyItemTabContent(
+                        entries = state.keyItems,
+                        names = state.keyItemNames,
+                        modifier = Modifier.fillMaxSize(),
+                    )
 
-                EditorTopTab.Gasha -> GashaTabContent(
-                    entries = state.gashaStates,
-                    prizeEntries = state.gashaPrizeEntries,
-                    enabled = !fileOperationBusy,
-                    onAdvance = onGashaAdvance,
-                    onAdvanceToPrize = onGashaAdvanceToPrize,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                    EditorTopTab.Gasha -> GashaTabContent(
+                        entries = state.gashaStates,
+                        prizeEntries = state.gashaPrizeEntries,
+                        enabled = !fileOperationBusy,
+                        onAdvance = onGashaAdvance,
+                        onAdvanceToPrize = onGashaAdvanceToPrize,
+                        modifier = Modifier.fillMaxSize(),
+                    )
 
-                EditorTopTab.Sasurai -> SasuraiTabContent(
-                    residents = state.sasuraiResidents,
-                    encounterOptions = state.sasuraiEncounterOptions,
-                    yokaiNames = yokaiOptions.associate { it.id to it.name },
-                    enabled = !fileOperationBusy,
-                    onEncounterChange = onSasuraiEncounterChange,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                    EditorTopTab.Sasurai -> SasuraiTabContent(
+                        residents = state.sasuraiResidents,
+                        encounterOptions = state.sasuraiEncounterOptions,
+                        yokaiNames = yokaiOptions.associate { it.id to it.name },
+                        enabled = !fileOperationBusy,
+                        onEncounterChange = onSasuraiEncounterChange,
+                        modifier = Modifier.fillMaxSize(),
+                    )
 
-                EditorTopTab.Daily -> DailySystemsTabContent(
-                    state = state.dailySystems,
-                    enabled = !fileOperationBusy,
-                    onBattleChange = onDailyBattleChange,
-                    onSetAllBattles = onSetAllDailyBattles,
-                    onResetGasha = onResetDailyGasha,
-                    onResetSasurai = onResetDailySasurai,
-                    onSimpleFlagChange = onDailySimpleFlagChange,
-                    onResetAll = onResetAllDailySystems,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                    EditorTopTab.Daily -> DailySystemsTabContent(
+                        state = state.dailySystems,
+                        enabled = !fileOperationBusy,
+                        onBattleChange = onDailyBattleChange,
+                        onSetAllBattles = onSetAllDailyBattles,
+                        onResetGasha = onResetDailyGasha,
+                        onResetSasurai = onResetDailySasurai,
+                        onSimpleFlagChange = onDailySimpleFlagChange,
+                        onResetAll = onResetAllDailySystems,
+                        modifier = Modifier.fillMaxSize(),
+                    )
 
-                EditorTopTab.Encyclopedia -> EncyclopediaTabContent(
-                    entries = state.encyclopediaEntries,
-                    enabled = !fileOperationBusy,
-                    onMetChange = onEncyclopediaMetChange,
-                    onOwnedChange = onEncyclopediaOwnedChange,
-                    onNewChange = onEncyclopediaNewChange,
-                    onSyncFromOwnedYokai = onSyncEncyclopediaFromOwnedYokai,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                    EditorTopTab.Encyclopedia -> EncyclopediaTabContent(
+                        entries = state.encyclopediaEntries,
+                        enabled = !fileOperationBusy,
+                        onMetChange = onEncyclopediaMetChange,
+                        onOwnedChange = onEncyclopediaOwnedChange,
+                        onNewChange = onEncyclopediaNewChange,
+                        onSyncFromOwnedYokai = onSyncEncyclopediaFromOwnedYokai,
+                        modifier = Modifier.fillMaxSize(),
+                    )
 
-                EditorTopTab.Party -> PartyTabContent(
-                    members = state.partyMembers,
-                    entries = state.entries,
-                    enabled = !fileOperationBusy,
-                    onMemberChange = onPartyMemberChange,
-                    onMemberRemove = onPartyMemberRemove,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                    EditorTopTab.Party -> PartyTabContent(
+                        members = state.partyMembers,
+                        entries = state.entries,
+                        enabled = !fileOperationBusy,
+                        onMemberChange = onPartyMemberChange,
+                        onMemberRemove = onPartyMemberRemove,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
         }
 
@@ -880,12 +922,12 @@ private fun EditorScreen(
             )
 
             PrimaryScrollableTabRow(
-                selectedTabIndex = state.selectedTopTab.ordinal,
+                selectedTabIndex = pagerState.currentPage,
                 edgePadding = 8.dp,
             ) {
-                EditorTopTab.entries.forEach { tab ->
+                tabs.forEachIndexed { index, tab ->
                     Tab(
-                        selected = state.selectedTopTab == tab,
+                        selected = pagerState.currentPage == index,
                         onClick = { onTabSelect(tab) },
                         text = { Text(tab.label) },
                     )
