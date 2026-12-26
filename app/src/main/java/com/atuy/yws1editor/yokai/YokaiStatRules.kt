@@ -2,7 +2,13 @@ package com.atuy.yws1editor.yokai
 
 object YokaiStatRules {
     const val IVA_TOTAL_MAX = 8
-    const val IVB1_CELL_MAX = 5
+    // InitParamBonus @ 0x6f410c..0x6f4388 (libyw1_rom.so):
+    // Due to indexing the stat array with the eligible-slot index instead of the stat index,
+    // natural generation can reach [9, 8, 7, 6, 5] for [HP, Power, Spirit, Defense, Speed] (total 10).
+    // HP caps at 9 (not 10) because the remaining-eligible counter reaches 0 on the 9th increment,
+    // causing the 10th iteration to fall through to Speed (index 4).
+    val IVB1_CELL_MAX_BY_STAT: List<Int> = listOf(9, 8, 7, 6, 5)
+    const val IVB1_CELL_MAX = 9
     const val IVB1_TOTAL = 10
     const val PACKED_IVB_CELL_MAX = 15
 
@@ -31,6 +37,10 @@ object YokaiStatRules {
         }
     }
 
+    fun ivb1CellMax(index: Int): Int {
+        return IVB1_CELL_MAX_BY_STAT.getOrElse(index) { 5 }
+    }
+
     fun normalizeIva(stat: Stat5, yokaiClass: Int?): Stat5 {
         val mask = ivaEditableMask(yokaiClass)
         val cellMax = ivaCellMax(yokaiClass)
@@ -49,7 +59,7 @@ object YokaiStatRules {
 
     fun normalizeIvb1(stat: Stat5): Stat5 {
         val values = stat.values()
-            .map { it.coerceIn(0, IVB1_CELL_MAX) }
+            .mapIndexed { index, value -> value.coerceIn(0, ivb1CellMax(index)) }
             .toMutableList()
         rebalanceToTotal(values, protectedIndex = null)
         return statFromValues(values)
@@ -58,7 +68,7 @@ object YokaiStatRules {
     fun updateIvb1(stat: Stat5, index: Int, requested: Int): Stat5 {
         if (index !in 0..4) return stat
         val values = normalizeIvb1(stat).values().toMutableList()
-        values[index] = requested.coerceIn(0, IVB1_CELL_MAX)
+        values[index] = requested.coerceIn(0, ivb1CellMax(index))
         rebalanceToTotal(values, protectedIndex = index)
         return statFromValues(values)
     }
@@ -77,7 +87,7 @@ object YokaiStatRules {
             var deficit = IVB1_TOTAL - total
             candidateIndices(values, protectedIndex, adding = true).forEach { index ->
                 if (deficit == 0) return@forEach
-                val capacity = IVB1_CELL_MAX - values[index]
+                val capacity = ivb1CellMax(index) - values[index]
                 val added = capacity.coerceAtMost(deficit)
                 values[index] += added
                 deficit -= added
@@ -94,7 +104,7 @@ object YokaiStatRules {
             .filter { it != protectedIndex }
             .sortedWith(
                 compareByDescending<Int> { index ->
-                    if (adding) IVB1_CELL_MAX - values[index] else values[index]
+                    if (adding) ivb1CellMax(index) - values[index] else values[index]
                 }.thenBy { it },
             )
     }
