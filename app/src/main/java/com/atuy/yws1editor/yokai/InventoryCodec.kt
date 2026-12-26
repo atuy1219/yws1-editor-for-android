@@ -87,6 +87,14 @@ class InventoryCodec {
             )
         }
 
+        fun allocateKeyItemHandle(keyItems: List<KeyItemEntry>, entryIndex: Int): Long {
+            return allocateHandle(
+                existingHandles = keyItems.asSequence().filter { it.isUsed }.map { it.handle },
+                category = CATEGORY_IMPORTANT,
+                slotIndex = entryIndex,
+            )
+        }
+
         private fun allocateHandle(
             existingHandles: Sequence<Long>,
             category: Int,
@@ -387,6 +395,47 @@ class InventoryCodec {
         }
         val out = gameData.copyOf()
         writeUInt32Le(out, offset + ID_FIELD, newItemId)
+        return out
+    }
+
+    /**
+     * Adds a new key item (だいじなもの) into an empty slot.
+     * DeserializeImportant scans all 150 slots and skips itemId == 0.
+     */
+    fun addKeyItem(
+        gameData: ByteArray,
+        entryIndex: Int,
+        handle: Long,
+        itemId: Long,
+    ): ByteArray {
+        if (entryIndex !in 0 until KEY_ITEM_COUNT) throw IOException("だいじなものentry番号が不正です")
+        SaveDataBinary.requireRange(gameData, KEY_ITEM_OFFSET, KEY_ITEM_COUNT * KEY_ITEM_STRIDE, "だいじなもの領域")
+        if (itemId == 0L) throw IOException("だいじなものIDに0は指定できません")
+        if (handle == 0L) throw IOException("だいじなものハンドルに0は指定できません")
+
+        val offset = KEY_ITEM_OFFSET + entryIndex * KEY_ITEM_STRIDE
+        if (SaveDataBinary.readUInt32Le(gameData, offset + ID_FIELD) != 0L) {
+            throw IOException("だいじなもの[$entryIndex]はすでに使用中です")
+        }
+        val out = gameData.copyOf()
+        out.fill(0, offset, offset + KEY_ITEM_STRIDE)
+        writeUInt32Le(out, offset + HANDLE_FIELD, handle)
+        writeUInt32Le(out, offset + ID_FIELD, itemId)
+        return out
+    }
+
+    /**
+     * Deletes an existing key item by zero-clearing its 8-byte slot.
+     */
+    fun deleteKeyItem(
+        gameData: ByteArray,
+        entryIndex: Int,
+    ): ByteArray {
+        if (entryIndex !in 0 until KEY_ITEM_COUNT) throw IOException("だいじなものentry番号が不正です")
+        SaveDataBinary.requireRange(gameData, KEY_ITEM_OFFSET, KEY_ITEM_COUNT * KEY_ITEM_STRIDE, "だいじなもの領域")
+        val offset = KEY_ITEM_OFFSET + entryIndex * KEY_ITEM_STRIDE
+        val out = gameData.copyOf()
+        out.fill(0, offset, offset + KEY_ITEM_STRIDE)
         return out
     }
 

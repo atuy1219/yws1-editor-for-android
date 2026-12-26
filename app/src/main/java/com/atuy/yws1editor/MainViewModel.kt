@@ -21,6 +21,7 @@ import com.atuy.yws1editor.yokai.DailySystemState
 import com.atuy.yws1editor.yokai.SasuraiCodec
 import com.atuy.yws1editor.yokai.SasuraiEncounterOption
 import com.atuy.yws1editor.yokai.SasuraiResident
+import com.atuy.yws1editor.yokai.SaveDataBinary
 import com.atuy.yws1editor.yokai.SaveDomainMasterData
 import com.atuy.yws1editor.yokai.SaveInfo
 import com.atuy.yws1editor.yokai.SaveInfoCodec
@@ -489,7 +490,30 @@ class MainViewModel : ViewModel() {
                                 }
                             }
                         }
-                        val withGasha = snapshot.gashaStates.fold(withEquipment) { current, entry ->
+                        val withKeyItems = snapshot.keyItems.fold(withEquipment) { current, item ->
+                            val originalHandle = readUInt32LeFromRaw(item.rawEntry, 0)
+                            val originalItemId = readUInt32LeFromRaw(item.rawEntry, 4)
+                            when {
+                                !item.isUsed && originalItemId != 0L ->
+                                    inventoryCodec.deleteKeyItem(current, item.index)
+                                !item.isUsed -> current
+                                originalItemId == 0L || item.handle != originalHandle -> {
+                                    val cleared = if (originalItemId != 0L) {
+                                        inventoryCodec.deleteKeyItem(current, item.index)
+                                    } else {
+                                        current
+                                    }
+                                    inventoryCodec.addKeyItem(
+                                        gameData = cleared,
+                                        entryIndex = item.index,
+                                        handle = item.handle,
+                                        itemId = item.itemId,
+                                    )
+                                }
+                                else -> current
+                            }
+                        }
+                        val withGasha = snapshot.gashaStates.fold(withKeyItems) { current, entry ->
                             gashaCodec.replaceEntry(current, entry)
                         }
                         val withPartySynced = partyCodec.syncCollectionWithYokaiHandles(
@@ -505,14 +529,24 @@ class MainViewModel : ViewModel() {
                             )
                         }
                         val withSasurai = snapshot.sasuraiResidents.fold(withParty) { current, resident ->
-                            if (!resident.isUsed) {
-                                current
-                            } else {
-                                sasuraiCodec.replaceResidentEntry(
-                                    gameData = current,
-                                    index = resident.index,
-                                    rawEntry = resident.rawEntry,
-                                )
+                            val slotOffset = SasuraiCodec.OFFSET + resident.index * SasuraiCodec.STRIDE
+                            val wasUsedInSave = SaveDataBinary.readUInt32Le(current, slotOffset) != 0L
+                            when {
+                                !resident.isUsed && wasUsedInSave ->
+                                    sasuraiCodec.deleteResident(current, resident.index)
+                                resident.isUsed && !wasUsedInSave ->
+                                    sasuraiCodec.addResident(
+                                        gameData = current,
+                                        index = resident.index,
+                                        rawEntry = resident.rawEntry,
+                                    )
+                                resident.isUsed && wasUsedInSave ->
+                                    sasuraiCodec.replaceResidentEntry(
+                                        gameData = current,
+                                        index = resident.index,
+                                        rawEntry = resident.rawEntry,
+                                    )
+                                else -> current
                             }
                         }
                         val withDailySystems = dailySystemCodec.apply(
@@ -939,6 +973,60 @@ class MainViewModel : ViewModel() {
         }
     }
 
+    fun addKeyItem(itemId: Long) {
+        if (isFileOperationBusy()) return
+        if (itemId !in saveDomainMasterData.keyItemNames) return
+        _uiState.update { state ->
+            val existing = state.keyItems.firstOrNull { it.isUsed && it.itemId == itemId }
+            if (existing != null) {
+                val name = saveDomainMasterData.keyItemNames[itemId] ?: "ID"
+                return@update state.copy(message = "$name はすでに所持しています (slot ${existing.index})")
+            }
+            val emptySlot = state.keyItems.firstOrNull { !it.isUsed }
+                ?: return@update state.copy(message = "だいじなものの空き枠がありません（最大${InventoryCodec.KEY_ITEM_COUNT}枠）")
+            val handle = InventoryCodec.allocateKeyItemHandle(state.keyItems, emptySlot.index)
+            val updated = state.keyItems.map { item ->
+                if (item.index == emptySlot.index) {
+                    KeyItemEntry(
+                        index = emptySlot.index,
+                        handle = handle,
+                        itemId = itemId,
+                        rawEntry = emptySlot.rawEntry,
+                    )
+                } else {
+                    item
+                }
+            }
+            val name = saveDomainMasterData.keyItemNames[itemId] ?: "だいじなもの"
+            state.copy(
+                keyItems = updated,
+                hasUnsavedChanges = true,
+                message = "$name を追加しました (slot ${emptySlot.index})",
+            )
+        }
+    }
+
+    fun deleteKeyItem(entryIndex: Int) {
+        if (isFileOperationBusy()) return
+        _uiState.update { state ->
+            val target = state.keyItems.firstOrNull { it.index == entryIndex && it.isUsed }
+                ?: return@update state
+            val updated = state.keyItems.map { item ->
+                if (item.index == entryIndex) {
+                    item.copy(handle = 0L, itemId = 0L)
+                } else {
+                    item
+                }
+            }
+            val name = saveDomainMasterData.keyItemNames[target.itemId] ?: "だいじなもの"
+            state.copy(
+                keyItems = updated,
+                hasUnsavedChanges = true,
+                message = "$name を削除しました (slot $entryIndex)",
+            )
+        }
+    }
+
     fun addYokai(yokaiId: Long, level: Int) {
         if (isFileOperationBusy()) return
         val maxLevel = if (_uiState.value.isCheatMode) CHEAT_LEVEL_MAX else NORMAL_LEVEL_MAX
@@ -1094,6 +1182,62 @@ class MainViewModel : ViewModel() {
                 sasuraiResidents = updated,
                 hasUnsavedChanges = state.hasUnsavedChanges ||
                     updated.map { it.encounterId } != state.sasuraiResidents.map { it.encounterId },
+            )
+        }
+    }
+
+    fun addSasuraiResident(encounterId: Long, displayName: String) {
+        if (isFileOperationBusy()) return
+        _uiState.update { state ->
+            val option = state.sasuraiEncounterOptions.firstOrNull { it.encounterId == encounterId }
+                ?: return@update state
+            val emptySlot = state.sasuraiResidents.firstOrNull { !it.isUsed }
+                ?: return@update state.copy(message = "さすらい荘の空き枠がありません（最大${SasuraiCodec.ENTRY_COUNT}枠）")
+            val templateRaw = state.sasuraiResidents.firstOrNull { it.isUsed }?.rawEntry
+            val nextSeq = ((state.sasuraiResidents.filter { it.isUsed }.maxOfOrNull { it.sequence } ?: 0) + 1)
+                .let { if (it >= 0x10000) 1 else it }
+            val resolvedName = displayName.trim().ifEmpty { option.representativeName }
+            val created = sasuraiCodec.createResident(
+                index = emptySlot.index,
+                option = option,
+                sequence = nextSeq,
+                displayName = resolvedName,
+                templateRaw = templateRaw,
+            )
+            val updated = state.sasuraiResidents.map { resident ->
+                if (resident.index == emptySlot.index) created else resident
+            }
+            state.copy(
+                sasuraiResidents = updated,
+                hasUnsavedChanges = true,
+                message = "${option.representativeName} をさすらい荘に追加しました (slot ${emptySlot.index + 1})",
+            )
+        }
+    }
+
+    fun deleteSasuraiResident(residentIndex: Int) {
+        if (isFileOperationBusy()) return
+        _uiState.update { state ->
+            val target = state.sasuraiResidents.firstOrNull { it.index == residentIndex && it.isUsed }
+                ?: return@update state
+            val cleared = SasuraiResident(
+                index = target.index,
+                isUsed = false,
+                sequence = 0,
+                state = 0,
+                encounterId = 0L,
+                displayName = "",
+                yokai = emptyList(),
+                statusByte = 0,
+                rawEntry = ByteArray(SasuraiCodec.STRIDE),
+            )
+            val updated = state.sasuraiResidents.map { resident ->
+                if (resident.index == residentIndex) cleared else resident
+            }
+            state.copy(
+                sasuraiResidents = updated,
+                hasUnsavedChanges = true,
+                message = "さすらい荘 slot ${residentIndex + 1} の住人を削除しました",
             )
         }
     }
