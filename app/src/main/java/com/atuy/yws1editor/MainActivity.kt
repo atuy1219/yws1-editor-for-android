@@ -2195,6 +2195,7 @@ private fun YokaiStatusEditorPanel(
             label = "IVB1",
             stat = entry.ivb1,
             max = if (isCheatMode) YokaiStatRules.PACKED_IVB_CELL_MAX else YokaiStatRules.IVB1_CELL_MAX,
+            maxByIndex = if (isCheatMode) null else YokaiStatRules.IVB1_CELL_MAX_BY_STAT,
             onValueChange = { i, v -> onStatChange(StatGroup.IVB1, i, v) },
         )
         StatusEditableRow(
@@ -2547,6 +2548,7 @@ private fun StatusEditableRow(
     stat: Stat5,
     max: Int,
     min: Int = 0,
+    maxByIndex: List<Int>? = null,
     editableMask: List<Boolean>? = null,
     onValueChange: (Int, Int) -> Unit,
 ) {
@@ -2555,10 +2557,11 @@ private fun StatusEditableRow(
         Text(label, modifier = Modifier.width(STATUS_LABEL_WIDTH), fontWeight = FontWeight.Medium)
         values.forEachIndexed { index, value ->
             val enabled = editableMask?.getOrElse(index) { true } ?: true
+            val cellMax = maxByIndex?.getOrElse(index) { max } ?: max
             if (enabled) {
                 CompactNumberField(
                     value = value,
-                    max = max,
+                    max = cellMax,
                     min = min,
                     modifier = Modifier
                         .width(STATUS_CELL_WIDTH)
