@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -46,6 +47,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -82,6 +84,7 @@ import androidx.lifecycle.lifecycleScope
 import com.atuy.yws1editor.ui.theme.YwEditorTheme
 import com.atuy.yws1editor.shizuku.ShizukuFileServiceClient
 import com.atuy.yws1editor.yokai.MainBinBackupInfo
+import com.atuy.yws1editor.yokai.InventoryCodec
 import com.atuy.yws1editor.yokai.InventoryItemEntry
 import com.atuy.yws1editor.yokai.PartyMemberEntry
 import com.atuy.yws1editor.yokai.EquipmentEntry
@@ -102,6 +105,7 @@ import com.atuy.yws1editor.yokai.YokaiAttitude
 import com.atuy.yws1editor.yokai.YokaiEncyclopediaEntry
 import com.atuy.yws1editor.yokai.YokaiEntry
 import com.atuy.yws1editor.yokai.YokaiMasterLoader
+import com.atuy.yws1editor.yokai.YokaiParser
 import com.atuy.yws1editor.yokai.YokaiStatusCalculator
 import com.atuy.yws1editor.yokai.YokaiStatRules
 import com.atuy.yws1editor.yokai.yokaiClassLabel
@@ -344,10 +348,16 @@ private fun AppScreen(
             onStatChange = { slot, group, index, value ->
                 mainViewModel.updateStat(slot, group, index, value)
             },
+            onAddYokai = mainViewModel::addYokai,
+            onDeleteYokai = mainViewModel::deleteYokai,
             onItemQuantityChange = mainViewModel::updateItemQuantity,
             onItemKindChange = mainViewModel::updateItemKind,
+            onAddItem = mainViewModel::addItem,
+            onDeleteItem = mainViewModel::deleteItem,
             onEquipmentOwnedCountChange = mainViewModel::updateEquipmentOwnedCount,
             onEquipmentKindChange = mainViewModel::updateEquipmentKind,
+            onAddEquipment = mainViewModel::addEquipment,
+            onDeleteEquipment = mainViewModel::deleteEquipment,
             onGashaAdvance = mainViewModel::advanceGashaState,
             onGashaAdvanceToPrize = mainViewModel::advanceGashaToPrize,
             onPartyMemberChange = mainViewModel::updatePartyMember,
@@ -592,10 +602,16 @@ private fun EditorScreen(
     onMajimeCorrectionChange: (Int, Int) -> Unit,
     onStateFlagChange: (Int, Int, Boolean) -> Unit,
     onStatChange: (Int, StatGroup, Int, Int) -> Unit,
+    onAddYokai: (Long, Int) -> Unit,
+    onDeleteYokai: (Int) -> Unit,
     onItemQuantityChange: (Int, Int) -> Unit,
     onItemKindChange: (Int, Long) -> Unit,
+    onAddItem: (Long, Int) -> Unit,
+    onDeleteItem: (Int) -> Unit,
     onEquipmentOwnedCountChange: (Int, Int) -> Unit,
     onEquipmentKindChange: (Int, Long) -> Unit,
+    onAddEquipment: (Long, Int) -> Unit,
+    onDeleteEquipment: (Int) -> Unit,
     onGashaAdvance: (Int) -> Unit,
     onGashaAdvanceToPrize: (Int, Long) -> Unit,
     onPartyMemberChange: (Int, Long) -> Unit,
@@ -739,6 +755,7 @@ private fun EditorScreen(
                         yokaiOptions = yokaiOptions,
                         attitudes = state.attitudes,
                         isCheatMode = isCheatMode,
+                        enabled = !fileOperationBusy,
                         onCheatModeChange = onCheatModeChange,
                         levelInputMax = if (isCheatMode) 255 else 99,
                         ivaInputMin = if (isCheatMode) -128 else 0,
@@ -746,6 +763,8 @@ private fun EditorScreen(
                         cbInputMin = if (isCheatMode) -128 else 0,
                         cbInputMax = if (isCheatMode) 127 else 20,
                         onCardClick = onYokaiCardClick,
+                        onAddYokai = onAddYokai,
+                        onDeleteYokai = onDeleteYokai,
                         onYokaiChange = onYokaiChange,
                         onLevelChange = onLevelChange,
                         onAttitudeChange = onAttitudeChange,
@@ -790,6 +809,8 @@ private fun EditorScreen(
                         enabled = !fileOperationBusy,
                         onQuantityChange = onItemQuantityChange,
                         onKindChange = onItemKindChange,
+                        onAdd = onAddItem,
+                        onDelete = onDeleteItem,
                         modifier = Modifier.fillMaxSize(),
                     )
 
@@ -800,6 +821,8 @@ private fun EditorScreen(
                         enabled = !fileOperationBusy,
                         onKindChange = onEquipmentKindChange,
                         onOwnedCountChange = onEquipmentOwnedCountChange,
+                        onAdd = onAddEquipment,
+                        onDelete = onDeleteEquipment,
                         modifier = Modifier.fillMaxSize(),
                     )
 
@@ -1278,26 +1301,38 @@ private fun ItemTabContent(
     enabled: Boolean,
     onQuantityChange: (Int, Int) -> Unit,
     onKindChange: (Int, Long) -> Unit,
+    onAdd: (Long, Int) -> Unit,
+    onDelete: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val used = entries.filter { it.isUsed }
+    var showAddDialog by remember { mutableStateOf(false) }
+    val ownedIds = remember(used) { used.map { it.itemId }.toSet() }
+    val addableOptions = remember(options, ownedIds) { options.filter { it.id !in ownedIds } }
+
     LazyColumn(
         modifier = modifier.padding(horizontal = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item {
-            Surface(
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                shape = MaterialTheme.shapes.medium,
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "既存entryの種類と数量を編集できます。新規追加・削除はできません。",
-                    modifier = Modifier.padding(12.dp),
+                    text = "所持 ${used.size}/${InventoryCodec.ITEM_COUNT}",
                     style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                OutlinedButton(
+                    onClick = { showAddDialog = true },
+                    enabled = enabled && used.size < InventoryCodec.ITEM_COUNT && addableOptions.isNotEmpty(),
+                ) {
+                    Text("どうぐを追加")
+                }
             }
         }
         if (used.isEmpty()) {
@@ -1311,12 +1346,27 @@ private fun ItemTabContent(
                         .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(names[entry.itemId] ?: "ID ${formatU32(entry.itemId)}", fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "slot ${entry.index}  •  ${formatU32(entry.itemId)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(names[entry.itemId] ?: "ID ${formatU32(entry.itemId)}", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "slot ${entry.index}  •  ${formatU32(entry.itemId)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        TextButton(
+                            onClick = { onDelete(entry.index) },
+                            enabled = enabled,
+                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        ) {
+                            Text("削除")
+                        }
+                    }
                     ItemKindDropdown(
                         options = options,
                         selectedId = entry.itemId,
@@ -1347,6 +1397,20 @@ private fun ItemTabContent(
         }
         item { Spacer(Modifier.height(12.dp)) }
     }
+
+    if (showAddDialog) {
+        AddItemKindDialog(
+            title = "どうぐを追加",
+            countLabel = "数量",
+            options = addableOptions,
+            maxCount = 99,
+            onDismiss = { showAddDialog = false },
+            onConfirm = { itemId, quantity ->
+                onAdd(itemId, quantity)
+                showAddDialog = false
+            },
+        )
+    }
 }
 
 @Composable
@@ -1357,26 +1421,38 @@ private fun EquipmentTabContent(
     enabled: Boolean = true,
     onKindChange: (Int, Long) -> Unit = { _, _ -> },
     onOwnedCountChange: (Int, Int) -> Unit = { _, _ -> },
+    onAdd: (Long, Int) -> Unit = { _, _ -> },
+    onDelete: (Int) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val used = entries.filter { it.isUsed }
+    var showAddDialog by remember { mutableStateOf(false) }
+    val ownedIds = remember(used) { used.map { it.itemId }.toSet() }
+    val addableOptions = remember(options, ownedIds) { options.filter { it.id !in ownedIds } }
+
     LazyColumn(
         modifier = modifier.padding(horizontal = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item {
-            Surface(
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                shape = MaterialTheme.shapes.medium,
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "既存entryの種類と所持数を編集できます。装備中の数、新規追加・削除はできません。",
-                    modifier = Modifier.padding(12.dp),
+                    text = "所持 ${used.size}/${InventoryCodec.EQUIPMENT_COUNT}",
                     style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                OutlinedButton(
+                    onClick = { showAddDialog = true },
+                    enabled = enabled && used.size < InventoryCodec.EQUIPMENT_COUNT && addableOptions.isNotEmpty(),
+                ) {
+                    Text("そうびを追加")
+                }
             }
         }
         if (used.isEmpty()) {
@@ -1390,12 +1466,27 @@ private fun EquipmentTabContent(
                         .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(names[entry.itemId] ?: "ID ${formatU32(entry.itemId)}", fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "slot ${entry.index}  •  ${formatU32(entry.itemId)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(names[entry.itemId] ?: "ID ${formatU32(entry.itemId)}", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "slot ${entry.index}  •  ${formatU32(entry.itemId)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        TextButton(
+                            onClick = { onDelete(entry.index) },
+                            enabled = enabled && entry.equippedCount == 0,
+                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        ) {
+                            Text("削除")
+                        }
+                    }
                     ItemKindDropdown(
                         options = options,
                         selectedId = entry.itemId,
@@ -1412,7 +1503,7 @@ private fun EquipmentTabContent(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             TextButton(
                                 onClick = { onOwnedCountChange(entry.index, entry.ownedCount - 1) },
-                                enabled = enabled && entry.ownedCount > 0,
+                                enabled = enabled && entry.ownedCount > entry.equippedCount,
                             ) { Text("−") }
                             Text("${entry.ownedCount}", style = MaterialTheme.typography.titleMedium)
                             TextButton(
@@ -1431,6 +1522,115 @@ private fun EquipmentTabContent(
         }
         item { Spacer(Modifier.height(12.dp)) }
     }
+
+    if (showAddDialog) {
+        AddItemKindDialog(
+            title = "そうびを追加",
+            countLabel = "所持数",
+            options = addableOptions,
+            maxCount = 99,
+            onDismiss = { showAddDialog = false },
+            onConfirm = { itemId, ownedCount ->
+                onAdd(itemId, ownedCount)
+                showAddDialog = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun AddItemKindDialog(
+    title: String,
+    countLabel: String,
+    options: List<ItemKindOption>,
+    maxCount: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (Long, Int) -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    var selectedId by remember(options) { mutableStateOf(options.firstOrNull()?.id) }
+    var count by remember { mutableStateOf(1) }
+    val normalizedQuery = query.trim().lowercase(Locale.JAPAN)
+    val filtered = remember(options, normalizedQuery) {
+        if (normalizedQuery.isBlank()) {
+            options
+        } else {
+            options.filter {
+                it.name.lowercase(Locale.JAPAN).contains(normalizedQuery) ||
+                    formatU32(it.id).lowercase(Locale.JAPAN).contains(normalizedQuery)
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    label = { Text("検索") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 220.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    items(filtered, key = { it.id }) { option ->
+                        val isSelected = option.id == selectedId
+                        Surface(
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            },
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { selectedId = option.id },
+                        ) {
+                            Text(
+                                text = option.name,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(countLabel)
+                    CompactNumberField(
+                        value = count,
+                        min = 1,
+                        max = maxCount,
+                        modifier = Modifier.width(88.dp),
+                        onValueChange = { count = it },
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { selectedId?.let { onConfirm(it, count) } },
+                enabled = selectedId != null,
+            ) {
+                Text("追加")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("キャンセル")
+            }
+        },
+    )
 }
 
 @Composable
@@ -2004,6 +2204,7 @@ private fun YokaiTabContent(
     yokaiOptions: List<YokaiOption>,
     attitudes: List<YokaiAttitude>,
     isCheatMode: Boolean,
+    enabled: Boolean,
     onCheatModeChange: (Boolean) -> Unit,
     levelInputMax: Int,
     ivaInputMin: Int,
@@ -2011,6 +2212,8 @@ private fun YokaiTabContent(
     cbInputMin: Int,
     cbInputMax: Int,
     onCardClick: (Int) -> Unit,
+    onAddYokai: (Long, Int) -> Unit,
+    onDeleteYokai: (Int) -> Unit,
     onYokaiChange: (Int, Long) -> Unit,
     onLevelChange: (Int, Int) -> Unit,
     onAttitudeChange: (Int, Int) -> Unit,
@@ -2023,6 +2226,8 @@ private fun YokaiTabContent(
     modifier: Modifier = Modifier,
 ) {
     var searchText by remember { mutableStateOf("") }
+    var showAddDialog by remember { mutableStateOf(false) }
+    var deleteTarget by remember { mutableStateOf<YokaiEntry?>(null) }
     val filtered = entries.filter {
         searchText.isBlank() ||
             it.name.contains(searchText, ignoreCase = true) ||
@@ -2047,6 +2252,24 @@ private fun YokaiTabContent(
             Text("チートモード (LVは最大255、IVA/CBは-128〜127、IVB1/IVB2は0〜15)")
         }
 
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "所持 ${entries.size}/${YokaiParser.MAX_YOKAI}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedButton(
+                onClick = { showAddDialog = true },
+                enabled = enabled && entries.isNotEmpty() && entries.size < YokaiParser.MAX_YOKAI && yokaiOptions.isNotEmpty(),
+            ) {
+                Text("妖怪を追加")
+            }
+        }
+
         OutlinedTextField(
             value = searchText,
             onValueChange = { searchText = it },
@@ -2066,6 +2289,8 @@ private fun YokaiTabContent(
         ) {
             items(filtered, key = { it.slot }) { entry ->
                 val expanded = expandedSlot == entry.slot
+                val isLocked = !isCheatMode && (entry.stateFlags and YokaiParser.STATE_FLAG_PT_LOCK) != 0
+                val canDelete = enabled && entries.size > 1 && !isLocked
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2101,6 +2326,8 @@ private fun YokaiTabContent(
                                 ivaInputMax = ivaInputMax,
                                 cbInputMin = cbInputMin,
                                 cbInputMax = cbInputMax,
+                                canDelete = canDelete,
+                                onRequestDelete = { deleteTarget = entry },
                                 onYokaiChange = { onYokaiChange(entry.slot, it) },
                                 onLevelChange = { onLevelChange(entry.slot, it) },
                                 onAttitudeChange = { onAttitudeChange(entry.slot, it) },
@@ -2108,7 +2335,7 @@ private fun YokaiTabContent(
                                 onTechniqueLevelChange = { onTechniqueLevelChange(entry.slot, it) },
                                 onSoultimateLevelChange = { onSoultimateLevelChange(entry.slot, it) },
                                 onMajimeCorrectionChange = { onMajimeCorrectionChange(entry.slot, it) },
-                                onStateFlagChange = { mask, enabled -> onStateFlagChange(entry.slot, mask, enabled) },
+                                onStateFlagChange = { mask, flagEnabled -> onStateFlagChange(entry.slot, mask, flagEnabled) },
                                 onStatChange = { group, index, value ->
                                     onStatChange(entry.slot, group, index, value)
                                 },
@@ -2119,6 +2346,138 @@ private fun YokaiTabContent(
             }
         }
     }
+
+    if (showAddDialog) {
+        AddYokaiDialog(
+            options = yokaiOptions,
+            levelInputMax = levelInputMax,
+            onDismiss = { showAddDialog = false },
+            onConfirm = { yokaiId, level ->
+                onAddYokai(yokaiId, level)
+                showAddDialog = false
+            },
+        )
+    }
+
+    val target = deleteTarget
+    if (target != null) {
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("妖怪を削除") },
+            text = {
+                Text("${target.name} (Slot ${target.slot} / Lv.${target.level}) を削除しますか？パーティや装備中の状態も解除されます。")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteYokai(target.slot)
+                        deleteTarget = null
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                ) {
+                    Text("削除")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) {
+                    Text("キャンセル")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun AddYokaiDialog(
+    options: List<YokaiOption>,
+    levelInputMax: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (Long, Int) -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    var selectedId by remember(options) { mutableStateOf(options.firstOrNull()?.id) }
+    var level by remember { mutableStateOf(1) }
+    val normalizedQuery = query.trim().lowercase(Locale.JAPAN)
+    val filtered = remember(options, normalizedQuery) {
+        if (normalizedQuery.isBlank()) {
+            options
+        } else {
+            options.filter {
+                it.name.lowercase(Locale.JAPAN).contains(normalizedQuery) ||
+                    formatU32(it.id).lowercase(Locale.JAPAN).contains(normalizedQuery)
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("妖怪を追加") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    label = { Text("検索") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 220.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    items(filtered, key = { it.id }) { option ->
+                        val isSelected = option.id == selectedId
+                        Surface(
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            },
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { selectedId = option.id },
+                        ) {
+                            Text(
+                                text = option.name,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Lv")
+                    CompactNumberField(
+                        value = level,
+                        min = 1,
+                        max = levelInputMax,
+                        modifier = Modifier.width(88.dp),
+                        onValueChange = { level = it },
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { selectedId?.let { onConfirm(it, level) } },
+                enabled = selectedId != null,
+            ) {
+                Text("追加")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("キャンセル")
+            }
+        },
+    )
 }
 
 private val ZERO_STAT = listOf(0, 0, 0, 0, 0)
@@ -2135,6 +2494,8 @@ private fun YokaiStatusEditorPanel(
     ivaInputMax: Int,
     cbInputMin: Int,
     cbInputMax: Int,
+    canDelete: Boolean,
+    onRequestDelete: () -> Unit,
     onYokaiChange: (Long) -> Unit,
     onLevelChange: (Int) -> Unit,
     onAttitudeChange: (Int) -> Unit,
@@ -2218,6 +2579,18 @@ private fun YokaiStatusEditorPanel(
             stateFlags = entry.stateFlags,
             onFlagChange = onStateFlagChange,
         )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            TextButton(
+                onClick = onRequestDelete,
+                enabled = canDelete,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            ) {
+                Text("この妖怪を削除")
+            }
+        }
     }
 }
 

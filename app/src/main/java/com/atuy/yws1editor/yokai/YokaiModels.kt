@@ -40,6 +40,7 @@ data class YokaiEntry(
     val baseStats: Stat5? = null,
     val growPattern: Stat5? = null,
     val yokaiClass: Int? = null,
+    val equipHandle: Long = 0L,
 )
 
 data class PartyMemberEntry(

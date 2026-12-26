@@ -42,6 +42,51 @@ class YokaiParserTest {
         assertEquals(Stat5(127, 127, 1, -128, -128), reparsed.cb)
     }
 
+    @Test
+    fun applyEntriesInitializesNewYokaiSlotAndZeroClearsDeletedSlot() {
+        val data = ByteArray(yokaiStart + recordSize * 2)
+        writeIntLe(data, yokaiStart, 0x00010000)
+        writeIntLe(data, yokaiStart + 0x04, 0x11111111)
+        writeIntLe(data, yokaiStart + 0x48, 0x00021000)
+
+        val existing = parser.parse(data).single()
+        assertEquals(0x00021000L, existing.equipHandle)
+
+        val newHandle = YokaiParser.allocateHandle(listOf(existing), slot = 1)
+        assertEquals(0x00020001L, newHandle)
+
+        val added = YokaiEntry(
+            slot = 1,
+            handle = newHandle,
+            id = 0x22222222L,
+            name = "テスト妖怪",
+            level = 25,
+            attackLevel = 1,
+            techniqueLevel = 1,
+            soultimateLevel = 1,
+            attitudeId = 1,
+            majimeCorrection = 0,
+            stateFlags = 0,
+            iva = Stat5(0, 0, 0, 0, 0),
+            ivb1 = Stat5(2, 2, 2, 2, 2),
+            ivb2 = Stat5(0, 0, 0, 0, 0),
+            cb = Stat5(0, 0, 0, 0, 0),
+        )
+
+        // Delete slot 0 and add slot 1
+        val updated = parser.applyEntries(data, listOf(added))
+        val reparsed = parser.parse(updated)
+        assertEquals(1, reparsed.size)
+        assertEquals(1, reparsed.single().slot)
+        assertEquals(newHandle, reparsed.single().handle)
+        assertEquals(0x22222222L, reparsed.single().id)
+        assertEquals(25, reparsed.single().level)
+        // Slot 0 should be completely zero-cleared
+        for (i in 0 until recordSize) {
+            assertEquals(0, updated[yokaiStart + i].toInt())
+        }
+    }
+
     private fun newRecord(): ByteArray {
         val data = ByteArray(yokaiStart + recordSize)
         writeIntLe(data, yokaiStart, 1)
