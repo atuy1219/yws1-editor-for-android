@@ -28,28 +28,52 @@ class YokaiStatRulesTest {
     }
 
     @Test
+    fun ivb1CellMaximumMatchesElfInitParamBonusLimits() {
+        assertEquals(listOf(9, 8, 7, 6, 5), YokaiStatRules.IVB1_CELL_MAX_BY_STAT)
+        assertEquals(9, YokaiStatRules.ivb1CellMax(0))
+        assertEquals(8, YokaiStatRules.ivb1CellMax(1))
+        assertEquals(7, YokaiStatRules.ivb1CellMax(2))
+        assertEquals(6, YokaiStatRules.ivb1CellMax(3))
+        assertEquals(5, YokaiStatRules.ivb1CellMax(4))
+    }
+
+    @Test
     fun normalizeIvb1AlwaysProducesNaturalRangeAndExactTotal() {
         val normalized = YokaiStatRules.normalizeIvb1(Stat5(15, -3, 1, 1, 1))
 
         assertEquals(10, normalized.values().sum())
-        assertTrue(normalized.values().all { it in 0..5 })
+        assertTrue(
+            normalized.values().withIndex().all { (index, value) ->
+                value in 0..YokaiStatRules.ivb1CellMax(index)
+            },
+        )
     }
 
     @Test
-    fun updateIvb1KeepsRequestedCellAndRebalancesOtherCells() {
-        val updated = YokaiStatRules.updateIvb1(Stat5(2, 2, 2, 2, 2), index = 0, requested = 5)
+    fun updateIvb1KeepsRequestedCellUpToPerStatMaxAndRebalancesOtherCells() {
+        val updatedHp = YokaiStatRules.updateIvb1(Stat5(2, 2, 2, 2, 2), index = 0, requested = 10)
+        assertEquals(9, updatedHp.hp)
+        assertEquals(10, updatedHp.values().sum())
 
-        assertEquals(5, updated.hp)
-        assertEquals(10, updated.values().sum())
-        assertTrue(updated.values().all { it in 0..5 })
+        val updatedPower = YokaiStatRules.updateIvb1(Stat5(2, 2, 2, 2, 2), index = 1, requested = 8)
+        assertEquals(8, updatedPower.power)
+        assertEquals(10, updatedPower.values().sum())
+
+        val updatedSpeed = YokaiStatRules.updateIvb1(Stat5(2, 2, 2, 2, 2), index = 4, requested = 9)
+        assertEquals(5, updatedSpeed.speed)
+        assertEquals(10, updatedSpeed.values().sum())
     }
 
     @Test
     fun updateIvb1CanLowerRequestedCellWithoutBreakingTotal() {
-        val updated = YokaiStatRules.updateIvb1(Stat5(5, 5, 0, 0, 0), index = 0, requested = 0)
+        val updated = YokaiStatRules.updateIvb1(Stat5(9, 1, 0, 0, 0), index = 0, requested = 0)
 
         assertEquals(0, updated.hp)
         assertEquals(10, updated.values().sum())
-        assertTrue(updated.values().all { it in 0..5 })
+        assertTrue(
+            updated.values().withIndex().all { (index, value) ->
+                value in 0..YokaiStatRules.ivb1CellMax(index)
+            },
+        )
     }
 }
