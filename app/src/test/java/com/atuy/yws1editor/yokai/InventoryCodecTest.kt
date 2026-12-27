@@ -247,6 +247,40 @@ class InventoryCodecTest {
         assertEquals(0x00081004L, nextEqHandle)
     }
 
+    @Test
+    fun addsAndDeletesKeyItemInEmptySlot() {
+        val data = fixture()
+        val handle = InventoryCodec.buildHandle(InventoryCodec.CATEGORY_IMPORTANT, slotIndex = 5, serial = 2)
+        val added = codec.addKeyItem(data, entryIndex = 5, handle = handle, itemId = 0x13572468L)
+
+        val decoded = codec.decode(added)
+        assertTrue(decoded.keyItems[5].isUsed)
+        assertEquals(handle, decoded.keyItems[5].handle)
+        assertEquals(0x13572468L, decoded.keyItems[5].itemId)
+
+        assertThrows(IOException::class.java) {
+            codec.addKeyItem(added, entryIndex = 5, handle = handle, itemId = 0x24681357L)
+        }
+
+        val deleted = codec.deleteKeyItem(added, entryIndex = 5)
+        val afterDelete = codec.decode(deleted)
+        assertFalse(afterDelete.keyItems[5].isUsed)
+        assertEquals(0L, afterDelete.keyItems[5].handle)
+        assertEquals(0L, afterDelete.keyItems[5].itemId)
+    }
+
+    @Test
+    fun allocatesKeyItemHandleWithCategory2() {
+        val existingKey = KeyItemEntry(
+            index = 0,
+            handle = InventoryCodec.buildHandle(InventoryCodec.CATEGORY_IMPORTANT, 0, 9),
+            itemId = 1L,
+            rawEntry = ByteArray(8),
+        )
+        val nextKeyHandle = InventoryCodec.allocateKeyItemHandle(listOf(existingKey), entryIndex = 3)
+        assertEquals(0x000A2003L, nextKeyHandle)
+    }
+
     private fun fixture(): ByteArray = ByteArray(
         InventoryCodec.KEY_ITEM_OFFSET + InventoryCodec.KEY_ITEM_COUNT * InventoryCodec.KEY_ITEM_STRIDE,
     )

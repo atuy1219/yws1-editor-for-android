@@ -94,6 +94,7 @@ import com.atuy.yws1editor.yokai.GashaStateCodec
 import com.atuy.yws1editor.yokai.GashaPredictor
 import com.atuy.yws1editor.yokai.GashaPrizeEntry
 import com.atuy.yws1editor.yokai.DailySimpleFlag
+import com.atuy.yws1editor.yokai.SasuraiCodec
 import com.atuy.yws1editor.yokai.SasuraiEncounterOption
 import com.atuy.yws1editor.yokai.SasuraiResident
 import com.atuy.yws1editor.yokai.SaveDomainMasterLoader
@@ -358,11 +359,15 @@ private fun AppScreen(
             onEquipmentKindChange = mainViewModel::updateEquipmentKind,
             onAddEquipment = mainViewModel::addEquipment,
             onDeleteEquipment = mainViewModel::deleteEquipment,
+            onAddKeyItem = mainViewModel::addKeyItem,
+            onDeleteKeyItem = mainViewModel::deleteKeyItem,
             onGashaAdvance = mainViewModel::advanceGashaState,
             onGashaAdvanceToPrize = mainViewModel::advanceGashaToPrize,
             onPartyMemberChange = mainViewModel::updatePartyMember,
             onPartyMemberRemove = mainViewModel::removePartyMember,
             onSasuraiEncounterChange = mainViewModel::updateSasuraiEncounter,
+            onAddSasuraiResident = mainViewModel::addSasuraiResident,
+            onDeleteSasuraiResident = mainViewModel::deleteSasuraiResident,
             onDailyBattleChange = mainViewModel::updateDailyBattle,
             onSetAllDailyBattles = mainViewModel::setAllDailyBattles,
             onResetDailyGasha = mainViewModel::resetDailyGasha,
@@ -612,11 +617,15 @@ private fun EditorScreen(
     onEquipmentKindChange: (Int, Long) -> Unit,
     onAddEquipment: (Long, Int) -> Unit,
     onDeleteEquipment: (Int) -> Unit,
+    onAddKeyItem: (Long) -> Unit,
+    onDeleteKeyItem: (Int) -> Unit,
     onGashaAdvance: (Int) -> Unit,
     onGashaAdvanceToPrize: (Int, Long) -> Unit,
     onPartyMemberChange: (Int, Long) -> Unit,
     onPartyMemberRemove: (Int) -> Unit,
     onSasuraiEncounterChange: (Int, Long) -> Unit,
+    onAddSasuraiResident: (Long, String) -> Unit,
+    onDeleteSasuraiResident: (Int) -> Unit,
     onDailyBattleChange: (Int, Boolean) -> Unit,
     onSetAllDailyBattles: (Boolean) -> Unit,
     onResetDailyGasha: () -> Unit,
@@ -829,6 +838,9 @@ private fun EditorScreen(
                     EditorTopTab.KeyItem -> KeyItemTabContent(
                         entries = state.keyItems,
                         names = state.keyItemNames,
+                        enabled = !fileOperationBusy,
+                        onAdd = onAddKeyItem,
+                        onDelete = onDeleteKeyItem,
                         modifier = Modifier.fillMaxSize(),
                     )
 
@@ -847,6 +859,8 @@ private fun EditorScreen(
                         yokaiNames = yokaiOptions.associate { it.id to it.name },
                         enabled = !fileOperationBusy,
                         onEncounterChange = onSasuraiEncounterChange,
+                        onAddResident = onAddSasuraiResident,
+                        onDeleteResident = onDeleteSasuraiResident,
                         modifier = Modifier.fillMaxSize(),
                     )
 
@@ -1637,22 +1651,182 @@ private fun AddItemKindDialog(
 private fun KeyItemTabContent(
     entries: List<KeyItemEntry>,
     names: Map<Long, String>,
+    enabled: Boolean,
+    onAdd: (Long) -> Unit,
+    onDelete: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var showAddDialog by remember { mutableStateOf(false) }
     val used = entries.filter { it.isUsed }
-    ReadOnlyDomainList(
-        title = "だいじなものは読取り専用です。追加・削除は関連flagが未確定のため実装していません。",
-        emptyText = "所持しているだいじなものはありません",
-        values = used,
-        key = { it.index },
-        modifier = modifier,
-    ) { entry ->
-        DomainCard(
-            title = names[entry.itemId] ?: "ID ${formatU32(entry.itemId)}",
-            subtitle = "slot ${entry.index}",
-            detail = "ID ${formatU32(entry.itemId)}",
+    val ownedIds = remember(used) { used.map { it.itemId }.toSet() }
+    val addableOptions = remember(names, ownedIds) {
+        names.entries
+            .filter { it.key !in ownedIds }
+            .sortedBy { it.value }
+            .map { ItemKindOption(id = it.key, name = it.value) }
+    }
+
+    LazyColumn(
+        modifier = modifier.padding(horizontal = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        item {
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp),
+            ) {
+                Text(
+                    text = "所持枠のみ追加・削除します。ストーリー進行フラグとは連動しないため、進行必須アイテムの削除には注意してください。",
+                    modifier = Modifier.padding(12.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "所持 ${used.size}/${InventoryCodec.KEY_ITEM_COUNT}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedButton(
+                    onClick = { showAddDialog = true },
+                    enabled = enabled && used.size < InventoryCodec.KEY_ITEM_COUNT && addableOptions.isNotEmpty(),
+                ) {
+                    Text("だいじなものを追加")
+                }
+            }
+        }
+        if (used.isEmpty()) {
+            item { EmptyDomainText("所持しているだいじなものはありません") }
+        }
+        items(used, key = { it.index }) { entry ->
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(names[entry.itemId] ?: "ID ${formatU32(entry.itemId)}", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "slot ${entry.index}  •  ${formatU32(entry.itemId)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    TextButton(
+                        onClick = { onDelete(entry.index) },
+                        enabled = enabled,
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    ) {
+                        Text("削除")
+                    }
+                }
+            }
+        }
+        item { Spacer(Modifier.height(12.dp)) }
+    }
+
+    if (showAddDialog) {
+        AddKeyItemDialog(
+            options = addableOptions,
+            onDismiss = { showAddDialog = false },
+            onConfirm = { itemId ->
+                onAdd(itemId)
+                showAddDialog = false
+            },
         )
     }
+}
+
+@Composable
+private fun AddKeyItemDialog(
+    options: List<ItemKindOption>,
+    onDismiss: () -> Unit,
+    onConfirm: (Long) -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    var selectedId by remember(options) { mutableStateOf(options.firstOrNull()?.id) }
+    val normalizedQuery = query.trim().lowercase(Locale.JAPAN)
+    val filtered = remember(options, normalizedQuery) {
+        if (normalizedQuery.isBlank()) {
+            options
+        } else {
+            options.filter {
+                it.name.lowercase(Locale.JAPAN).contains(normalizedQuery) ||
+                    formatU32(it.id).lowercase(Locale.JAPAN).contains(normalizedQuery)
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("だいじなものを追加") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    label = { Text("検索") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 260.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    items(filtered, key = { it.id }) { option ->
+                        val isSelected = option.id == selectedId
+                        Surface(
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            },
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { selectedId = option.id },
+                        ) {
+                            Text(
+                                text = option.name,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { selectedId?.let(onConfirm) },
+                enabled = selectedId != null,
+            ) {
+                Text("追加")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("キャンセル")
+            }
+        },
+    )
 }
 
 @Composable
@@ -1881,53 +2055,193 @@ private fun SasuraiTabContent(
     yokaiNames: Map<Long, String>,
     enabled: Boolean,
     onEncounterChange: (Int, Long) -> Unit,
+    onAddResident: (Long, String) -> Unit,
+    onDeleteResident: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var showAddDialog by remember { mutableStateOf(false) }
     val used = residents.filter { it.isUsed }
-    ReadOnlyDomainList(
-        title = "既存住人の encounterId と妖怪IDのみ切り替えます。生成・削除は行いません。",
-        emptyText = "さすらい荘に住人はいません",
-        values = used,
-        key = { it.index },
-        modifier = modifier,
-    ) { resident ->
-        val option = encounterOptions.firstOrNull { it.encounterId == resident.encounterId }
-        val representativeName = option?.representativeName
-            ?: resident.yokai.getOrNull(1)?.yokaiId?.let { yokaiNames[it] }
-            ?: "住人 ${resident.index + 1}"
-        val yokaiLabels = resident.yokai.filter { it.yokaiId != 0L }
-            .joinToString("  ") { summary ->
-                yokaiNames[summary.yokaiId] ?: "不明な妖怪(${formatU32(summary.yokaiId)})"
-            }
-            .ifBlank { "なし" }
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
+
+    LazyColumn(
+        modifier = modifier.padding(horizontal = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        item {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(top = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(representativeName, fontWeight = FontWeight.SemiBold)
                 Text(
-                    "slot ${resident.index + 1}  •  sequence ${resident.sequence}  •  state ${formatU16(resident.state)}",
+                    text = "住人 ${used.size}/${SasuraiCodec.ENTRY_COUNT}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                SasuraiEncounterDropdown(
-                    options = encounterOptions,
-                    selectedEncounterId = resident.encounterId,
-                    enabled = enabled,
-                    onSelected = { onEncounterChange(resident.index, it) },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text(
-                    "妖怪 $yokaiLabels",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                OutlinedButton(
+                    onClick = { showAddDialog = true },
+                    enabled = enabled && used.size < SasuraiCodec.ENTRY_COUNT && encounterOptions.isNotEmpty(),
+                ) {
+                    Text("住人を追加")
+                }
+            }
+        }
+        if (used.isEmpty()) {
+            item { EmptyDomainText("さすらい荘に住人はいません") }
+        }
+        items(used, key = { it.index }) { resident ->
+            val option = encounterOptions.firstOrNull { it.encounterId == resident.encounterId }
+            val representativeName = option?.representativeName
+                ?: resident.yokai.getOrNull(1)?.yokaiId?.let { yokaiNames[it] }
+                ?: "住人 ${resident.index + 1}"
+            val yokaiLabels = resident.yokai.filter { it.yokaiId != 0L }
+                .joinToString("  ") { summary ->
+                    yokaiNames[summary.yokaiId] ?: "不明な妖怪(${formatU32(summary.yokaiId)})"
+                }
+                .ifBlank { "なし" }
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(representativeName, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "slot ${resident.index + 1}  •  sequence ${resident.sequence}  •  state ${formatU16(resident.state)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        TextButton(
+                            onClick = { onDeleteResident(resident.index) },
+                            enabled = enabled,
+                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        ) {
+                            Text("削除")
+                        }
+                    }
+                    SasuraiEncounterDropdown(
+                        options = encounterOptions,
+                        selectedEncounterId = resident.encounterId,
+                        enabled = enabled,
+                        onSelected = { onEncounterChange(resident.index, it) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        "妖怪 $yokaiLabels",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        item { Spacer(Modifier.height(12.dp)) }
+    }
+
+    if (showAddDialog) {
+        AddSasuraiResidentDialog(
+            options = encounterOptions,
+            onDismiss = { showAddDialog = false },
+            onConfirm = { encounterId, displayName ->
+                onAddResident(encounterId, displayName)
+                showAddDialog = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun AddSasuraiResidentDialog(
+    options: List<SasuraiEncounterOption>,
+    onDismiss: () -> Unit,
+    onConfirm: (Long, String) -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    var displayName by remember { mutableStateOf("") }
+    var selectedEncounterId by remember(options) { mutableStateOf(options.firstOrNull()?.encounterId) }
+    val normalizedQuery = query.trim().lowercase(Locale.JAPAN)
+    val filtered = remember(options, normalizedQuery) {
+        if (normalizedQuery.isBlank()) {
+            options
+        } else {
+            options.filter { opt ->
+                opt.representativeName.lowercase(Locale.JAPAN).contains(normalizedQuery) ||
+                    opt.yokaiNames.any { it.lowercase(Locale.JAPAN).contains(normalizedQuery) } ||
+                    formatU32(opt.encounterId).lowercase(Locale.JAPAN).contains(normalizedQuery)
             }
         }
     }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("さすらい荘の住人を追加") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    label = { Text("妖怪・エンカウント検索") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 220.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    items(filtered, key = { it.encounterId }) { option ->
+                        val isSelected = option.encounterId == selectedEncounterId
+                        Surface(
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            },
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { selectedEncounterId = option.encounterId },
+                        ) {
+                            Text(
+                                text = sasuraiEncounterLabel(option),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = displayName,
+                    onValueChange = { displayName = it },
+                    singleLine = true,
+                    label = { Text("表示名（空欄なら代表妖怪名）") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { selectedEncounterId?.let { onConfirm(it, displayName) } },
+                enabled = selectedEncounterId != null,
+            ) {
+                Text("追加")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("キャンセル")
+            }
+        },
+    )
 }
 
 @Composable
@@ -2134,52 +2448,6 @@ private fun SasuraiEncounterDropdown(
 private fun sasuraiEncounterLabel(option: SasuraiEncounterOption): String {
     val members = option.yokaiNames.filter { it.isNotBlank() }.joinToString(" / ")
     return "${option.representativeName}  ($members)"
-}
-
-@Composable
-private fun <T> ReadOnlyDomainList(
-    title: String,
-    emptyText: String,
-    values: List<T>,
-    key: (T) -> Any,
-    modifier: Modifier = Modifier,
-    content: @Composable (T) -> Unit,
-) {
-    LazyColumn(
-        modifier = modifier.padding(horizontal = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        item {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shape = MaterialTheme.shapes.medium,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 12.dp),
-            ) {
-                Text(title, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
-            }
-        }
-        if (values.isEmpty()) item { EmptyDomainText(emptyText) }
-        items(values, key = key) { content(it) }
-        item { Spacer(Modifier.height(12.dp)) }
-    }
-}
-
-@Composable
-private fun DomainCard(title: String, subtitle: String, detail: String?) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text(title, fontWeight = FontWeight.SemiBold)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (detail != null) Text(detail, style = MaterialTheme.typography.bodyMedium)
-        }
-    }
 }
 
 @Composable

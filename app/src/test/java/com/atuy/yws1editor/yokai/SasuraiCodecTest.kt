@@ -102,6 +102,53 @@ class SasuraiCodecTest {
         }
     }
 
+    @Test
+    fun addsAndDeletesResidentWithSequenceCounterAndAppearFlag() {
+        val data = fixture()
+        putU16(data, SasuraiCodec.SEQUENCE_COUNTER_OFFSET, 0xFFFF)
+        val option = SasuraiEncounterOption(
+            encounterId = 0x22222222,
+            representativeYokaiId = 0x44444444,
+            representativeName = "ツチノコパンダ",
+            yokaiIds = listOf(0x33333333, 0x44444444, 0x55555555),
+            yokaiNames = listOf("一体目", "ツチノコパンダ", "三体目"),
+        )
+        val created = codec.createResident(
+            index = 2,
+            option = option,
+            sequence = 1,
+            displayName = "さすらい人",
+        )
+
+        val added = codec.addResident(data, index = 2, rawEntry = created.rawEntry)
+        val decoded = codec.decode(added)
+
+        assertTrue(decoded[2].isUsed)
+        // 0xFFFF wraps to 1 matching ywPassCommuData::AddPassCommuData
+        assertEquals(1, SaveDataBinary.readUInt16Le(added, SasuraiCodec.SEQUENCE_COUNTER_OFFSET))
+        assertEquals(1, decoded[2].sequence)
+        assertEquals(0x22222222L, decoded[2].encounterId)
+        assertEquals("さすらい人", decoded[2].displayName)
+        assertEquals(0x44444444L, decoded[2].yokai[1].yokaiId)
+        assertTrue(codec.readAppearFlag(added, 2))
+        assertFalse(codec.readAppearFlag(added, 0))
+
+        // Verify exact global flag bit 1099 + 2 = 1101 -> byte 0xF4 + 137 = 0x17D, bit 5
+        val expectedByteOffset = DailySystemCodec.GLOBAL_FLAG_DATA_OFFSET + ((SasuraiCodec.APPEAR_FLAG_BASE_BIT + 2) / 8)
+        val expectedMask = 1 shl ((SasuraiCodec.APPEAR_FLAG_BASE_BIT + 2) % 8)
+        assertTrue((added[expectedByteOffset].toInt() and expectedMask) != 0)
+
+        assertThrows(IOException::class.java) {
+            codec.addResident(added, index = 2, rawEntry = created.rawEntry)
+        }
+
+        val deleted = codec.deleteResident(added, index = 2)
+        val afterDelete = codec.decode(deleted)
+        assertFalse(afterDelete[2].isUsed)
+        assertEquals(0, afterDelete[2].sequence)
+        assertFalse(codec.readAppearFlag(deleted, 2))
+    }
+
     private fun fixture() = ByteArray(SasuraiCodec.OFFSET + SasuraiCodec.REGION_SIZE)
 
     private fun putU16(data: ByteArray, offset: Int, value: Int) {
